@@ -1,0 +1,4 @@
+* text=auto eol=lf
+# O Prompt de Comando precisa de quebra de linha do Windows.
+*.cmd text eol=crlf
+*.ico binary

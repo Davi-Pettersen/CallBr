@@ -1,0 +1,4 @@
+# Arquivos gerados pela compilação
+/src-tauri/target/
+/src-tauri/gen/
+/*.exe

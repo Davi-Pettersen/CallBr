@@ -1,0 +1,94 @@
+:root {
+  color-scheme: dark;
+  --bg: #14161a;
+  --panel: #1c1f25;
+  --line: #2c313b;
+  --text: #e6e8eb;
+  --dim: #8b93a1;
+  --accent: #3d7bea;
+  --danger: #e5484d;
+  --ok: #3fb950;
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+[hidden] { display: none !important; }
+html, body { height: 100%; overflow: hidden; }
+body { background: var(--bg); color: var(--text); font: 14px/1.45 "Segoe UI", system-ui, sans-serif; }
+ul, ol { list-style: none; }
+h2 { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--dim); }
+
+button, input, select {
+  font: inherit;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 8px 10px;
+}
+button { cursor: pointer; background: var(--line); }
+button:hover { filter: brightness(1.2); }
+button:disabled, select:disabled { opacity: .5; cursor: default; }
+button.primary, .tabs button.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+input[type="checkbox"], input[type="range"] { padding: 0; accent-color: var(--accent); }
+
+/* Entrada */
+#lobby { height: 100%; display: grid; place-items: center; overflow: auto; }
+#join-form { width: 320px; display: flex; flex-direction: column; gap: 12px; padding: 24px; background: var(--panel); border-radius: 12px; }
+#join-form label { display: flex; flex-direction: column; gap: 4px; color: var(--dim); }
+.tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+#lobby-error { color: var(--danger); min-height: 1.45em; }
+
+/* Sala */
+#room { height: 100%; display: grid; grid-template-columns: 240px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+#room:has(#stage:not([hidden])) { grid-template-columns: 220px minmax(0, 1fr) 280px; }
+
+#sidebar { display: flex; flex-direction: column; gap: 10px; padding: 14px; min-height: 0; overflow: auto; background: var(--panel); border-right: 1px solid var(--line); }
+#people { flex: 1; min-height: 60px; overflow: auto; display: flex; flex-direction: column; gap: 10px; }
+.who { display: flex; align-items: center; gap: 8px; }
+.who::before { content: ""; flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--line); }
+.speaking .who::before { background: var(--ok); box-shadow: 0 0 0 3px rgb(63 185 80 / 30%); }
+.name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.status { margin-left: auto; font-size: 12px; color: var(--dim); white-space: nowrap; }
+#people input[type="range"] { width: 100%; }
+
+#host-info { flex: none; display: flex; flex-direction: column; gap: 6px; }
+#invite { font: 600 14px Consolas, monospace; padding: 8px 4px; }
+#host-more { color: var(--dim); max-height: 160px; overflow: auto; }
+#host-more summary { cursor: pointer; }
+#new-invite { width: 100%; margin: 8px 0; padding: 4px 8px; }
+#addresses { display: flex; flex-direction: column; gap: 4px; margin-top: 4px; }
+.address { width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 4px 8px; }
+.address small { color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+#controls { display: flex; flex-direction: column; gap: 8px; }
+#mic.off, #share.live { background: var(--danger); border-color: var(--danger); color: #fff; }
+.check { display: flex; align-items: center; gap: 6px; color: var(--dim); }
+#devices { color: var(--dim); }
+#devices summary { cursor: pointer; }
+#devices label { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }
+#devices select { width: 100%; }
+
+/* Telas compartilhadas */
+#stage { display: grid; grid-auto-rows: minmax(0, 1fr); gap: 8px; padding: 8px; min-height: 0; background: #000; }
+.tile { display: flex; flex-direction: column; min-height: 0; }
+.tile video { flex: 1; min-height: 0; width: 100%; object-fit: contain; }
+.tile figcaption { display: flex; align-items: center; gap: 10px; padding: 6px 2px 0; }
+.tile figcaption span { margin-right: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tile figcaption button { padding: 4px 10px; }
+
+/* Chat */
+#chat { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+#stage:not([hidden]) + #chat { border-left: 1px solid var(--line); }
+#notice { padding: 8px 14px; background: #3a3117; color: #f0d77c; }
+#messages { flex: 1; overflow: auto; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+#messages li { overflow-wrap: anywhere; white-space: pre-wrap; user-select: text; }
+#messages li:first-child { margin-top: auto; }
+#messages time { margin-left: 8px; font-size: 11px; color: var(--dim); }
+#messages .note { font-size: 12px; color: var(--dim); }
+#chat-form { display: flex; gap: 8px; padding: 10px 14px 14px; }
+#message { flex: 1; min-width: 0; }
+
+/* Tela cheia */
+body.theater #sidebar, body.theater #chat, body.theater .tile:not(.focused) { display: none; }
+body.theater #room { display: block; }
+body.theater #stage { height: 100%; }

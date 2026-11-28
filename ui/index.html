@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>FlashCord</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main id="lobby">
+    <form id="join-form">
+      <h1>FlashCord</h1>
+      <div class="tabs">
+        <button type="button" data-mode="join">Entrar</button>
+        <button type="button" data-mode="host">Criar sala</button>
+      </div>
+      <label>Seu nome
+        <input id="name" maxlength="24" required autocomplete="off">
+      </label>
+      <label id="address-field">Código do convite
+        <input id="address" placeholder="ex.: 7KQ2-M9TX-4WDP-HB6N" autocomplete="off" spellcheck="false">
+      </label>
+      <label>Senha da sala
+        <input id="password" type="password" required>
+      </label>
+      <button type="submit" id="submit" class="primary">Entrar na sala</button>
+      <p id="lobby-error" role="alert"></p>
+    </form>
+  </main>
+
+  <main id="room" hidden>
+    <aside id="sidebar">
+      <h2>Na sala</h2>
+      <ul id="people"></ul>
+
+      <div id="host-info" hidden>
+        <h2>Convite (clique para copiar)</h2>
+        <button type="button" id="invite" disabled>Criando convite…</button>
+        <details id="host-more">
+          <summary>Outras opções</summary>
+          <button type="button" id="new-invite">Trocar o código</button>
+          <p>Na mesma rede ou por VPN:</p>
+          <ul id="addresses"></ul>
+        </details>
+      </div>
+
+      <div id="controls">
+        <button type="button" id="mic">Mutar microfone</button>
+        <details id="devices">
+          <summary>Microfone e fone</summary>
+          <label>Microfone
+            <select id="mic-device"><option value="">Padrão do Windows</option></select>
+          </label>
+          <label>Fone ou caixa de som
+            <select id="speaker-device"><option value="">Padrão do Windows</option></select>
+          </label>
+        </details>
+        <select id="quality" aria-label="Qualidade da tela">
+          <option value="720p30">720p · 30 fps (leve)</option>
+          <option value="1080p30" selected>1080p · 30 fps</option>
+          <option value="1080p60">1080p · 60 fps (pesado)</option>
+        </select>
+        <label class="check">
+          <input type="checkbox" id="share-audio" checked> Enviar o som do PC
+        </label>
+        <button type="button" id="share">Compartilhar tela</button>
+        <button type="button" id="leave">Sair da sala</button>
+      </div>
+    </aside>
+
+    <section id="stage" hidden></section>
+
+    <section id="chat">
+      <p id="notice" role="status" hidden></p>
+      <ol id="messages"></ol>
+      <form id="chat-form">
+        <input id="message" maxlength="2000" placeholder="Mensagem" autocomplete="off">
+        <button type="submit" class="primary">Enviar</button>
+      </form>
+    </section>
+  </main>
+
+  <script src="relay.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
