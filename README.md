@@ -1,5 +1,7 @@
 # FlashCord
 
+**INATIVO INATIVO INATIVO INATIVO  INATIVO INATIVO  INATIVO INATIVO  INATIVO INATIVO  INATIVO INATIVO  INATIVO INATIVO**
+
 Sala particular para poucos amigos: chat, call de voz e compartilhamento de tela.
 Sem conta, sem lista de amigos e sem instalar nada. App de Windows em Rust (Tauri).
 
