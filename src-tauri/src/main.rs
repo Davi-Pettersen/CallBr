@@ -43,6 +43,24 @@ async fn stop_server(host: State<'_, Host>) -> Result<(), String> {
     Ok(())
 }
 
+/// Abre no navegador as páginas que a Microsoft Store exige. Só endereços fixos.
+#[tauri::command]
+fn open_page(page: String) -> Result<(), String> {
+    let file = match page.as_str() {
+        "regras" => "REGRAS.md",
+        "privacidade" => "PRIVACIDADE.md",
+        _ => return Err("Página desconhecida.".into()),
+    };
+    let url = format!("https://github.com/Davi-Pettersen/callbr-site/blob/main/{file}");
+    // Caminho completo, para não rodar um "explorer.exe" que esteja na pasta do app.
+    let windows = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
+    std::process::Command::new(format!("{windows}\\explorer.exe"))
+        .arg(url)
+        .spawn()
+        .map(drop)
+        .map_err(|error| error.to_string())
+}
+
 async fn stop(task: &mut Option<JoinHandle<()>>) {
     if let Some(task) = task.take() {
         task.abort();
@@ -68,7 +86,11 @@ fn addresses() -> Vec<Address> {
 fn main() {
     tauri::Builder::default()
         .manage(Host::default())
-        .invoke_handler(tauri::generate_handler![start_server, stop_server])
+        .invoke_handler(tauri::generate_handler![
+            start_server,
+            stop_server,
+            open_page
+        ])
         .run(tauri::generate_context!())
         .expect("erro ao iniciar o aplicativo");
 }

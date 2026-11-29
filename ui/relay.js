@@ -53,13 +53,13 @@ async function roomKeys(code) {
     'raw', encoder.encode(code.replace(/-/g, '')), 'HKDF', false, ['deriveBits', 'deriveKey'],
   );
   const derive = (info) => ({
-    name: 'HKDF', hash: 'SHA-256', salt: encoder.encode('flashcord-1'), info: encoder.encode(info),
+    name: 'HKDF', hash: 'SHA-256', salt: encoder.encode('callbr-1'), info: encoder.encode(info),
   });
   const key = await crypto.subtle.deriveKey(
     derive('chave'), secret, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt'],
   );
   const id = new Uint8Array(await crypto.subtle.deriveBits(derive('topico'), secret, 128));
-  return { key, topic: `flashcord/${toHex(id)}` };
+  return { key, topic: `callbr/${toHex(id)}` };
 }
 
 // O tópico entra na conta, então uma mensagem não vale se for copiada para outro.

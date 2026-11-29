@@ -1,13 +1,11 @@
-# FlashCord
-
-**INATIVO INATIVO INATIVO INATIVO  INATIVO INATIVO  INATIVO INATIVO  INATIVO INATIVO  INATIVO INATIVO  INATIVO INATIVO**
+# CallBr
 
 Sala particular para poucos amigos: chat, call de voz e compartilhamento de tela.
 Sem conta, sem lista de amigos e sem instalar nada. App de Windows em Rust (Tauri).
 
 ## Como usar
 
-1. Uma pessoa abre o `FlashCord.exe`, escolhe **Criar sala** e define uma senha.
+1. Uma pessoa abre o `CallBr.exe`, escolhe **Criar sala** e define uma senha.
 2. Ela clica no **convite** (algo como `7KQ2-M9TX-4WDP-HB6N`) para copiar e manda para os
    amigos junto com a senha.
 3. Os amigos abrem o app, escolhem **Entrar**, colam o convite e digitam a senha.
@@ -30,7 +28,7 @@ sala. O fone ou a caixa de som escolhidos voltam sozinhos.
 
 ## Mandar para os amigos
 
-Mande só o `FlashCord.exe`. Eles precisam apenas de Windows 10 ou 11 de 64 bits com o
+Mande só o `CallBr.exe`. Eles precisam apenas de Windows 10 ou 11 de 64 bits com o
 WebView2, que já vem no Windows atualizado. Como o programa não tem assinatura digital, o
 Windows pode mostrar um aviso na primeira vez que abrirem.
 
@@ -57,10 +55,16 @@ com CGNAT). Nesse modo a senha e o chat viajam **sem** criptografia.
 ## Compilar de novo
 
 Depois de mudar o código, dê dois cliques em `compilar.cmd`. Ele gera um novo
-`FlashCord.exe` nesta pasta.
+`CallBr.exe` nesta pasta.
 
 Instale o [Rust](https://rustup.rs) e as ferramentas de compilação C++ da Microsoft. O
 `compilar.cmd` também encontra o Rust em `D:\DevTools\Rust`, se estiver lá.
+
+## Microsoft Store
+
+O pacote e os textos para publicar estão em [loja/ficha.md](loja/ficha.md). As
+[regras de uso e a política de privacidade](https://github.com/Davi-Pettersen/callbr-site)
+ficam em um repositório próprio; o texto delas também está em `loja/site`.
 
 ## Como funciona
 

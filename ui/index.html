@@ -3,13 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>FlashCord</title>
+  <title>CallBr</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <main id="lobby">
     <form id="join-form">
-      <h1>FlashCord</h1>
+      <h1>CallBr</h1>
       <div class="tabs">
         <button type="button" data-mode="join">Entrar</button>
         <button type="button" data-mode="host">Criar sala</button>
@@ -22,6 +22,11 @@
       </label>
       <label>Senha da sala
         <input id="password" type="password" required>
+      </label>
+      <label class="check">
+        <input type="checkbox" id="accept" required>
+        <span>Li e aceito as <button type="button" class="link" data-page="regras">regras</button>
+          e a <button type="button" class="link" data-page="privacidade">política de privacidade</button></span>
       </label>
       <button type="submit" id="submit" class="primary">Entrar na sala</button>
       <p id="lobby-error" role="alert"></p>
@@ -66,6 +71,11 @@
         <button type="button" id="share">Compartilhar tela</button>
         <button type="button" id="leave">Sair da sala</button>
       </div>
+
+      <nav id="about">
+        <button type="button" class="link" data-page="regras">Regras e denúncia</button>
+        <button type="button" class="link" data-page="privacidade">Privacidade</button>
+      </nav>
     </aside>
 
     <section id="stage" hidden></section>

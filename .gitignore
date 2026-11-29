@@ -2,3 +2,5 @@
 /src-tauri/target/
 /src-tauri/gen/
 /*.exe
+/*.zip
+/loja/saida/

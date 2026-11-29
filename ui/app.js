@@ -32,6 +32,14 @@ function setMode(next) {
 for (const tab of document.querySelectorAll('[data-mode]')) {
   tab.addEventListener('click', () => setMode(tab.dataset.mode));
 }
+// Mude o número quando as regras ou a política mudarem, para pedir o aceite de novo.
+const TERMS = '1';
+$('accept').checked = localStorage.getItem('accepted') === TERMS;
+for (const link of document.querySelectorAll('[data-page]')) {
+  link.addEventListener('click', () => {
+    tauri?.core.invoke('open_page', { page: link.dataset.page }).catch(console.warn);
+  });
+}
 $('name').value = localStorage.getItem('name') || '';
 $('address').value = localStorage.getItem('address') || '';
 setMode(localStorage.getItem('mode'));
@@ -39,7 +47,8 @@ setMode(localStorage.getItem('mode'));
 $('join-form').addEventListener('submit', async (event) => {
   event.preventDefault();
   const name = $('name').value.trim();
-  if (!name || session) return;
+  if (!name || session || !$('accept').checked) return;
+  localStorage.setItem('accepted', TERMS);
   $('submit').disabled = true;
   $('lobby-error').textContent = '';
   try {
