@@ -12,12 +12,30 @@
    *Package/Properties/PublisherDisplayName* para `identidade.json`.
 4. **Pacote:** compile com `compilar.cmd` e depois rode, na pasta do projeto:
    `powershell -ExecutionPolicy RemoteSigned -File loja\empacotar.ps1`
-5. **Envio:** suba o `loja\saida\CallBr_1.0.0.0.msix` e preencha os campos abaixo.
+5. **Envio:** suba o `loja\saida\CallBr_1.1.0.0.msix` e preencha os campos abaixo.
    A Microsoft assina o pacote.
 6. Envie para análise. A Microsoft pode aprovar, pedir mudanças ou recusar.
 
-Em cada atualização, aumente `versao` em `identidade.json` (por exemplo `1.0.1.0`).
+**Atualização para a 1.1 (app já publicado):** no Partner Center, abra o CallBr, clique em
+*Update* no envio atual, suba o `CallBr_1.1.0.0.msix` em *Packages* (pode remover o
+1.0.0.0), atualize a descrição com o texto abaixo, e envie. O texto novo explica as
+mudanças desta versão: salas fixas, perfil guardado no computador, sons, corte de eco e
+microfone que reconecta. Em *Notes for certification* use o texto abaixo. Os links de
+privacidade e regras continuam os mesmos (as páginas foram atualizadas no GitHub).
+
+Em cada atualização, aumente `versao` em `identidade.json` (por exemplo `1.1.1.0`).
 Os nomes dos menus do Partner Center podem mudar.
+
+### O que mudou na 1.1 (texto para "O que há de novo")
+
+- Salas fixas: servidor com convite que não muda e várias salas, aprovadas pelo
+  administrador.
+- Convite novo e sorteado a cada sala, com nome opcional.
+- Perfil (nome, cor e ícone) e amigos guardados só no seu computador.
+- Sons ao entrar na sala e ao receber mensagens.
+- Compartilhar a tela com o som do PC sem eco, e aviso do Windows escondido.
+- O microfone reconecta sozinho quando você o desconecta e pluga de novo.
+- Visual novo.
 
 ## Campos do envio
 
@@ -50,9 +68,14 @@ o código do convite e a senha, e os outros entram. Não precisa criar conta nem
 roteador.
 
 - Call de voz com cancelamento de eco e redução de ruído
-- Compartilhamento de tela em até 1080p a 60 fps, com opção de enviar o som do PC
+- Compartilhamento de tela em até 1080p a 60 fps, com opção de enviar o som do PC sem
+  vazar a voz dos amigos de volta (sem eco)
 - Chat de texto
-- Escolha de microfone e fone
+- Perfil com nome, cor e ícone, guardado só no seu computador
+- Salas fixas: um servidor com convite que não muda e várias salas, aprovadas pelo
+  administrador
+- Sons ao entrar na sala e ao receber mensagens
+- Escolha de microfone e fone; o microfone reconecta sozinho quando você o pluga de novo
 - Até 8 pessoas por sala
 
 A sala funciona no computador de quem a criou e fecha junto com o app. Os computadores se
@@ -70,12 +93,17 @@ account is needed. The interface is in Brazilian Portuguese.
 
 How to test (two PCs, or open the app twice on one PC and mute one of them):
 
-1. First window: choose "Criar sala" (create room), type any name and password, check the
-   box to accept the rules, press the blue button.
-2. Copy the invite code shown under "Convite" in the left panel.
-3. Second window: choose "Entrar" (join), type a name, paste the code, type the same
-   password, check the box, press the blue button.
-4. Allow the microphone. Use "Compartilhar tela" to share the screen.
+1. On first launch the app asks for a local profile (name, color, icon). Type any name and
+   press "Salvar". It is stored only on the PC.
+2. First window: choose "Criar sala" (create room), type any room name and password,
+   check the box to accept the rules, press the yellow button.
+3. Click the invite chip (a code like 7KQ2-M9TX-4WDP-HB6N) in the left panel to copy it.
+4. Second window: create another profile, choose "Entrar" (join), paste the code, type
+   the same password, check the box, press the yellow button.
+5. Allow the microphone. Use "Compartilhar tela" to share the screen.
+
+The "Salas fixas" (fixed rooms) tab creates a persistent server: a stable invite code with
+several rooms; the creator is the administrator and approves room requests from others.
 
 Signaling and chat go through public MQTT brokers (broker.hivemq.com, broker.emqx.io),
 encrypted with a key derived from the invite code. Voice and screen are peer-to-peer

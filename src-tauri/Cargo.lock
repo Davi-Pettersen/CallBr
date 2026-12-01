@@ -239,7 +239,7 @@ dependencies = [
 
 [[package]]
 name = "callbr"
-version = "0.1.0"
+version = "1.1.0"
 dependencies = [
  "futures-util",
  "local-ip-address",
@@ -249,6 +249,7 @@ dependencies = [
  "tauri-build",
  "tokio",
  "tokio-tungstenite",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

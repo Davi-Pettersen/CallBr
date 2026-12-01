@@ -1,30 +1,58 @@
 # CallBr
 
 Sala particular para poucos amigos: chat, call de voz e compartilhamento de tela.
-Sem conta, sem lista de amigos e sem instalar nada. App de Windows em Rust (Tauri).
+Sem conta na nuvem e sem instalar nada. App de Windows em Rust (Tauri).
 
 ## Como usar
 
-1. Uma pessoa abre o `CallBr.exe`, escolhe **Criar sala** e define uma senha.
+Na primeira vez o app pede um **perfil**: nome, cor e ícone. Ele fica guardado só no seu
+computador (nada de conta nem nuvem). Quem estiver na sala com você recebe esse perfil, e
+o app lembra dos amigos que você já encontrou.
+
+1. Uma pessoa abre o `CallBr.exe`, escolhe **Criar sala**, dá um nome (opcional) e define
+   uma senha.
 2. Ela clica no **convite** (algo como `7KQ2-M9TX-4WDP-HB6N`) para copiar e manda para os
-   amigos junto com a senha.
+   amigos junto com a senha. **Cada sala nova ganha um convite novo**, sorteado na hora,
+   com 80 bits de sorte.
 3. Os amigos abrem o app, escolhem **Entrar**, colam o convite e digitam a senha.
 
 A sala só existe enquanto o app de quem criou estiver aberto. O chat some quando ela fecha.
-O código do convite fica salvo e vale para as próximas salas. Para trocar, abra
-**Outras opções**.
+Para gerar outro código no meio da sala, use o botão de opções ao lado do nome da sala.
 
 Na primeira vez, permita o microfone, mesmo que vá ficar mudo: sem essa permissão a voz
 pode não conectar. Se o Windows perguntar se o app pode usar a rede, permita.
 
+### Salas fixas
+
+Na aba **Salas fixas**, crie um **servidor**: ele tem um convite que nunca muda e guarda
+várias salas (começa com a sala *Geral*). Quem cria é o **administrador**: aprova ou recusa
+os pedidos de sala dos amigos e pode apagar salas. Quem entra vê a lista de salas e escolhe
+em qual conversar; o chat de cada sala é separado.
+
+O servidor guarda as salas e, se você quiser, a senha (**Lembrar a senha neste
+computador**), para reabrir com um clique. Ele só fica no ar enquanto o app do
+administrador estiver aberto.
+
+### Sons
+
+Toca um som quando alguém entra ou sai da sala, quando chega uma mensagem e ao mutar ou
+desmutar. Dá para desligar ou mudar o volume em **Configurações**.
+
 ### Microfone e fone
 
-Na lateral da sala, abra **Microfone e fone** para escolher os aparelhos. Dá para trocar
-no meio da call, e a escolha fica salva.
+Em **Configurações** escolha os aparelhos. Dá para trocar no meio da call, e a escolha fica
+salva.
 
-Se o microfone em uso for desconectado, o app passa para o padrão do Windows (quem estava
-mudo continua mudo). Ao reconectar, escolha o microfone de novo ou entre outra vez na
-sala. O fone ou a caixa de som escolhidos voltam sozinhos.
+Se o microfone em uso for desconectado, o app avisa e passa para outro disponível (quem
+estava mudo continua mudo). Sem nenhum microfone, ele espera, e volta sozinho quando o
+aparelho reaparece. O fone ou a caixa de som escolhidos voltam sozinhos.
+
+### Compartilhar a tela
+
+Em **Configurações** dá para escolher a qualidade e enviar o som do PC. O app tira desse
+som as vozes da própria call, para ninguém ouvir eco. O aviso do Windows "está
+compartilhando a tela" (a barrinha com o botão *Ocultar*) é escondido pelo app, e dá para
+desligar isso na mesma tela.
 
 ## Mandar para os amigos
 
@@ -46,7 +74,8 @@ Windows pode mostrar um aviso na primeira vez que abrirem.
 
 ### Na mesma rede ou por VPN
 
-Quem criou a sala encontra o endereço em **Outras opções**. Quem entra digita esse
+Quem criou a sala encontra o endereço no botão de opções do convite (ao lado do nome da
+sala). Quem entra digita esse
 endereço no lugar do convite. Esse caminho não passa pelo servidor público.
 
 Também dá para liberar a porta **7777 TCP** no roteador e passar o IP público (não funciona
@@ -71,9 +100,13 @@ ficam em um repositório próprio; o texto delas também está em `loja/site`.
 | Parte | Onde está |
 |---|---|
 | Janela do app e criação da sala | `src-tauri/src/main.rs` |
-| Servidor da sala (entrada, chat, apresentação entre os PCs) | `src-tauri/src/server.rs` |
+| Servidor da sala (salas, administrador, pedidos, perfis, chat, apresentação entre os PCs) | `src-tauri/src/server.rs` |
+| Esconder o aviso de compartilhamento do Windows | `src-tauri/src/notice.rs` |
 | Convite pela internet (cifragem e servidor de mensagens) | `ui/relay.js` |
-| Interface, voz e tela | `ui/` |
+| Perfil, amigos e servidores guardados no computador | `ui/store.js` |
+| Sons, e cancelador de eco do som compartilhado | `ui/audio.js`, `ui/aec.js`, `ui/aec-worker.js` |
+| Microfone: escolha, reconexão e aparelhos | `ui/devices.js` |
+| Interface, voz e tela | `ui/app.js`, `ui/index.html`, `ui/style.css` |
 
 A interface roda no WebView2 (motor do Edge, já instalado no Windows), que cuida da
 captura, do cancelamento de eco e da compressão do vídeo. Para cada PC descobrir o próprio

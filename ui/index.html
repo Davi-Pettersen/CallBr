@@ -7,90 +7,314 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <main id="lobby">
-    <form id="join-form">
-      <h1>CallBr</h1>
-      <div class="tabs">
-        <button type="button" data-mode="join">Entrar</button>
-        <button type="button" data-mode="host">Criar sala</button>
-      </div>
-      <label>Seu nome
-        <input id="name" maxlength="24" required autocomplete="off">
-      </label>
-      <label id="address-field">Código do convite
-        <input id="address" placeholder="ex.: 7KQ2-M9TX-4WDP-HB6N" autocomplete="off" spellcheck="false">
-      </label>
-      <label>Senha da sala
-        <input id="password" type="password" required>
-      </label>
-      <label class="check">
-        <input type="checkbox" id="accept" required>
-        <span>Li e aceito as <button type="button" class="link" data-page="regras">regras</button>
-          e a <button type="button" class="link" data-page="privacidade">política de privacidade</button></span>
-      </label>
-      <button type="submit" id="submit" class="primary">Entrar na sala</button>
-      <p id="lobby-error" role="alert"></p>
-    </form>
+  <svg class="sprite" width="0" height="0" aria-hidden="true" focusable="false">
+    <defs>
+      <symbol id="i-logo" viewBox="0 0 24 24"><path d="M17.2 7.2A7.2 7.2 0 1 0 17.2 16.8"/><circle cx="12.4" cy="12" r="2" fill="currentColor" stroke="none"/></symbol>
+      <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></symbol>
+      <symbol id="i-mic-off" viewBox="0 0 24 24"><path d="M15 9.3V6a3 3 0 0 0-5.9-.8M9 9v2a3 3 0 0 0 4.6 2.5"/><path d="M5 11a7 7 0 0 0 11.2 5.6M19 11a7 7 0 0 1-.6 2.8M12 18v3M4 4l16 16"/></symbol>
+      <symbol id="i-headphones" viewBox="0 0 24 24"><path d="M4 15v-3a8 8 0 0 1 16 0v3"/><rect x="3" y="14" width="4" height="6" rx="1.5"/><rect x="17" y="14" width="4" height="6" rx="1.5"/></symbol>
+      <symbol id="i-monitor" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4M12 12.5V8m0 0-2.2 2.2M12 8l2.2 2.2"/></symbol>
+      <symbol id="i-logout" viewBox="0 0 24 24"><path d="M9 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h3M16 8l4 4-4 4M20 12H9"/></symbol>
+      <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/></symbol>
+      <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.2"/><circle cx="8" cy="17" r="2.2"/></symbol>
+      <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+      <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+      <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+      <symbol id="i-send" viewBox="0 0 24 24"><path d="M4.5 12l15-7-5.2 14-2.8-5.8L4.5 12z"/></symbol>
+      <symbol id="i-volume" viewBox="0 0 24 24"><path d="M4 10v4h3.5l4.5 4V6l-4.5 4H4z"/><path d="M16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11"/></symbol>
+      <symbol id="i-hash" viewBox="0 0 24 24"><path d="M5 9h14M5 15h14M10 4 8 20M16 4l-2 16"/></symbol>
+      <symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.2"/><path d="M3 20c.5-3.5 3-5.5 6-5.5s5.5 2 6 5.5"/><circle cx="17" cy="9" r="2.4"/><path d="M16.5 14.6c2.6 0 4.2 1.7 4.5 4.4"/></symbol>
+      <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></symbol>
+      <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></symbol>
+      <symbol id="i-expand" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></symbol>
+      <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></symbol>
+      <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 17V11a6 6 0 0 1 12 0v6l1.5 2h-15L6 17zM10 21h4"/></symbol>
+      <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.5"/><path d="M5 20c.7-4 3.6-6 7-6s6.3 2 7 6"/></symbol>
+      <symbol id="i-server" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="6" rx="2"/><rect x="4" y="14" width="16" height="6" rx="2"/><path d="M8 7h.01M8 17h.01"/></symbol>
+    </defs>
+  </svg>
+
+  <!-- Entrada -->
+  <main id="lobby" class="lobby">
+    <header class="brand">
+      <span class="brand-mark"><svg class="icon"><use href="#i-logo"/></svg></span>
+      <span class="brand-name">CallBr</span>
+    </header>
+
+    <div class="lobby-grid">
+      <aside class="card profile-card">
+        <div class="me">
+          <div id="profile-avatar"></div>
+          <div class="me-text">
+            <strong id="profile-name">Seu perfil</strong>
+            <small>Fica só neste computador</small>
+          </div>
+        </div>
+        <button type="button" id="edit-profile" class="btn">Editar perfil</button>
+        <section class="friends">
+          <h2>Amigos que você já encontrou</h2>
+          <ul id="friends"></ul>
+          <p id="friends-empty" class="muted">Quem entrar numa sala com você aparece aqui, com o perfil que escolheu.</p>
+        </section>
+      </aside>
+
+      <section class="card action-card">
+        <div class="tabs" role="tablist" aria-label="O que fazer">
+          <button type="button" role="tab" class="tab" data-tab="join" aria-selected="true">Entrar</button>
+          <button type="button" role="tab" class="tab" data-tab="host" aria-selected="false">Criar sala</button>
+          <button type="button" role="tab" class="tab" data-tab="fixed" aria-selected="false">Salas fixas</button>
+        </div>
+
+        <form id="join-form" class="pane" data-pane="join" autocomplete="off">
+          <h1>Entrar numa sala</h1>
+          <p class="muted">Cole o convite que o seu amigo mandou.</p>
+          <label>Convite
+            <input id="join-code" placeholder="7KQ2-M9TX-4WDP-HB6N" spellcheck="false">
+          </label>
+          <label>Senha
+            <input id="join-password" type="password" autocomplete="off">
+          </label>
+          <button type="submit" class="btn primary" id="join-submit">Entrar na sala</button>
+        </form>
+
+        <form id="host-form" class="pane" data-pane="host" autocomplete="off" hidden>
+          <h1>Criar uma sala</h1>
+          <p class="muted">A sala existe enquanto o app estiver aberto. Cada sala ganha um convite novo.</p>
+          <label>Nome da sala <span class="optional">opcional</span>
+            <input id="host-name" maxlength="32" placeholder="Resenha de sexta">
+          </label>
+          <label>Senha
+            <input id="host-password" type="password" autocomplete="off">
+          </label>
+          <button type="submit" class="btn primary" id="host-submit">Criar sala</button>
+        </form>
+
+        <div id="fixed-pane" class="pane" data-pane="fixed" hidden>
+          <h1>Salas fixas</h1>
+          <p class="muted">Um servidor guarda várias salas e o mesmo convite, sempre. Quem cria é o administrador e aprova as salas que os amigos pedirem.</p>
+          <ul id="hubs" class="hubs"></ul>
+          <button type="button" id="hub-add" class="btn"><svg class="icon"><use href="#i-plus"/></svg>Novo servidor</button>
+          <form id="hub-form" class="hub-form" autocomplete="off" hidden>
+            <label>Nome do servidor
+              <input id="hub-name-input" maxlength="32" placeholder="Turma do jogo">
+            </label>
+            <label>Senha
+              <input id="hub-password-input" type="password" autocomplete="off">
+            </label>
+            <label class="check"><input type="checkbox" id="hub-remember"><span>Lembrar a senha neste computador</span></label>
+            <div class="row">
+              <button type="submit" class="btn primary">Criar e abrir</button>
+              <button type="button" id="hub-cancel" class="btn ghost">Cancelar</button>
+            </div>
+          </form>
+        </div>
+
+        <label class="check terms">
+          <input type="checkbox" id="accept">
+          <span>Li e aceito as <button type="button" class="link" data-page="regras">regras</button>
+            e a <button type="button" class="link" data-page="privacidade">política de privacidade</button></span>
+        </label>
+        <p id="lobby-error" role="alert"></p>
+      </section>
+    </div>
   </main>
 
-  <main id="room" hidden>
-    <aside id="sidebar">
-      <h2>Na sala</h2>
-      <ul id="people"></ul>
+  <!-- Sala -->
+  <main id="room" class="room" hidden>
+    <aside id="sidebar" class="sidebar">
+      <header class="side-head">
+        <div class="hub-title">
+          <strong id="hub-name">Sala</strong>
+          <small id="hub-sub"></small>
+        </div>
+        <button type="button" id="invite-chip" class="chip" title="Copiar o convite">
+          <svg class="icon"><use href="#i-link"/></svg><span id="invite-text">Criando convite…</span>
+        </button>
+        <button type="button" id="invite-more" class="icon-btn" aria-label="Opções do convite"><svg class="icon"><use href="#i-sliders"/></svg></button>
+      </header>
 
-      <div id="host-info" hidden>
-        <h2>Convite (clique para copiar)</h2>
-        <button type="button" id="invite" disabled>Criando convite…</button>
-        <details id="host-more">
-          <summary>Outras opções</summary>
-          <button type="button" id="new-invite">Trocar o código</button>
-          <p>Na mesma rede ou por VPN:</p>
-          <ul id="addresses"></ul>
-        </details>
+      <div class="side-body">
+        <section>
+          <header class="side-title"><h2 id="rooms-title">Na sala</h2>
+            <button type="button" id="new-room" class="icon-btn" aria-label="Nova sala" hidden><svg class="icon"><use href="#i-plus"/></svg></button>
+          </header>
+          <ul id="rooms" class="rooms"></ul>
+        </section>
+        <section id="requests" hidden>
+          <header class="side-title"><h2>Pedidos de sala</h2></header>
+          <ul id="request-list" class="requests"></ul>
+        </section>
       </div>
 
-      <div id="controls">
-        <button type="button" id="mic">Mutar microfone</button>
-        <details id="devices">
-          <summary>Microfone e fone</summary>
+      <footer class="user-panel">
+        <div id="me-avatar"></div>
+        <div class="me-text"><strong id="me-name"></strong><small id="me-state">Conectado</small></div>
+        <button type="button" id="open-settings" class="icon-btn" aria-label="Configurações"><svg class="icon"><use href="#i-sliders"/></svg></button>
+        <nav id="about" class="about">
+          <button type="button" class="link" data-page="regras">Regras e denúncia</button>
+          <button type="button" class="link" data-page="privacidade">Privacidade</button>
+        </nav>
+      </footer>
+    </aside>
+
+    <section id="main" class="main">
+      <header class="main-head">
+        <svg class="icon dim"><use href="#i-volume"/></svg>
+        <h1 id="main-title">Sala</h1>
+        <span id="main-count" class="muted"></span>
+        <span id="sharing-pill" class="pill live" hidden><span class="long">Você está compartilhando a tela</span><span class="short">Ao vivo</span></span>
+      </header>
+
+      <div id="stage" class="stage">
+        <div id="screens" class="screens" hidden></div>
+        <div id="voices" class="voices"></div>
+        <div id="pick-room" class="empty" hidden>
+          <svg class="icon big"><use href="#i-hash"/></svg>
+          <h2>Escolha uma sala</h2>
+          <p class="muted">Clique numa sala da lista para entrar na conversa.</p>
+        </div>
+      </div>
+
+      <nav id="dock" class="dock" aria-label="Controles da call">
+        <button type="button" id="mic" class="dock-btn" aria-label="Mutar microfone" title="Mutar microfone">
+          <svg class="icon"><use href="#i-mic"/></svg><span>Microfone</span>
+        </button>
+        <button type="button" id="share" class="dock-btn" aria-label="Compartilhar tela" title="Compartilhar tela">
+          <svg class="icon"><use href="#i-monitor"/></svg><span>Compartilhar tela</span>
+        </button>
+        <button type="button" id="leave" class="dock-btn danger" aria-label="Sair da sala" title="Sair da sala">
+          <svg class="icon"><use href="#i-logout"/></svg><span>Sair</span>
+        </button>
+      </nav>
+    </section>
+
+    <section id="chat" class="chat">
+      <header class="chat-head"><h2 id="chat-title">Chat</h2></header>
+      <ol id="messages" class="messages"></ol>
+      <form id="chat-form" class="composer" autocomplete="off">
+        <input id="message" maxlength="2000" placeholder="Escreva uma mensagem" aria-label="Mensagem">
+        <button type="submit" class="icon-btn primary" aria-label="Enviar"><svg class="icon"><use href="#i-send"/></svg></button>
+      </form>
+    </section>
+  </main>
+
+  <!-- Perfil -->
+  <dialog id="profile-dialog" class="dialog">
+    <form id="profile-form" autocomplete="off">
+      <header class="dialog-head"><h2 id="profile-title">Seu perfil</h2></header>
+      <div class="profile-edit">
+        <div id="profile-preview" class="preview"></div>
+        <div class="fields">
+          <label>Nome
+            <input id="profile-name-field" maxlength="24" required>
+          </label>
+          <fieldset>
+            <legend>Cor</legend>
+            <div id="swatches" class="swatches"></div>
+          </fieldset>
+          <fieldset>
+            <legend>Ícone</legend>
+            <div id="emoji-grid" class="emoji-grid"></div>
+          </fieldset>
+        </div>
+      </div>
+      <p class="muted small">O perfil fica guardado só neste computador. Quem estiver na sala com você recebe o nome, a cor e o ícone.</p>
+      <footer class="dialog-foot">
+        <button type="button" id="profile-cancel" class="btn ghost">Cancelar</button>
+        <button type="submit" class="btn primary">Salvar</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <!-- Configurações -->
+  <dialog id="settings-dialog" class="dialog wide">
+    <div>
+      <header class="dialog-head"><h2>Configurações</h2>
+        <button type="button" class="icon-btn" data-close aria-label="Fechar"><svg class="icon"><use href="#i-x"/></svg></button>
+      </header>
+      <div class="settings">
+        <section>
+          <h3>Áudio</h3>
           <label>Microfone
             <select id="mic-device"><option value="">Padrão do Windows</option></select>
           </label>
           <label>Fone ou caixa de som
             <select id="speaker-device"><option value="">Padrão do Windows</option></select>
           </label>
-        </details>
-        <select id="quality" aria-label="Qualidade da tela">
-          <option value="720p30">720p · 30 fps (leve)</option>
-          <option value="1080p30" selected>1080p · 30 fps</option>
-          <option value="1080p60">1080p · 60 fps (pesado)</option>
-        </select>
-        <label class="check">
-          <input type="checkbox" id="share-audio" checked> Enviar o som do PC
-        </label>
-        <button type="button" id="share">Compartilhar tela</button>
-        <button type="button" id="leave">Sair da sala</button>
+        </section>
+        <section>
+          <h3>Sons</h3>
+          <label class="check"><input type="checkbox" id="set-sounds"><span>Tocar sons ao entrar na sala e ao receber mensagens</span></label>
+          <label class="range">Volume dos sons
+            <input type="range" id="set-volume" min="0" max="1" step="0.05">
+          </label>
+          <button type="button" id="test-sound" class="btn small">Ouvir um som</button>
+        </section>
+        <section>
+          <h3>Compartilhar a tela</h3>
+          <label>Qualidade
+            <select id="set-quality">
+              <option value="720p30">720p · 30 fps (leve)</option>
+              <option value="1080p30">1080p · 30 fps</option>
+              <option value="1080p60">1080p · 60 fps (pesado)</option>
+            </select>
+          </label>
+          <label class="check"><input type="checkbox" id="set-share-audio"><span>Enviar o som do PC</span></label>
+          <label class="check"><input type="checkbox" id="set-cancel-echo"><span>Tirar do som do PC as vozes da call, para ninguém ouvir eco</span></label>
+          <label class="check"><input type="checkbox" id="set-hide-notice"><span>Esconder o aviso do Windows "está compartilhando a tela"</span></label>
+        </section>
+        <section>
+          <h3>Neste computador</h3>
+          <div class="row">
+            <button type="button" id="settings-profile" class="btn small">Editar perfil</button>
+            <button type="button" id="forget-friends" class="btn small ghost">Esquecer amigos recentes</button>
+          </div>
+        </section>
       </div>
+    </div>
+  </dialog>
 
-      <nav id="about">
-        <button type="button" class="link" data-page="regras">Regras e denúncia</button>
-        <button type="button" class="link" data-page="privacidade">Privacidade</button>
-      </nav>
-    </aside>
+  <!-- Convite -->
+  <dialog id="invite-dialog" class="dialog">
+    <div>
+      <header class="dialog-head"><h2>Convite</h2>
+        <button type="button" class="icon-btn" data-close aria-label="Fechar"><svg class="icon"><use href="#i-x"/></svg></button>
+      </header>
+      <p class="muted" id="invite-explain">Mande este código e a senha para quem vai entrar.</p>
+      <button type="button" id="invite-big" class="invite-big" title="Copiar"></button>
+      <div class="row">
+        <button type="button" id="invite-copy" class="btn primary"><svg class="icon"><use href="#i-copy"/></svg>Copiar convite</button>
+        <button type="button" id="invite-new" class="btn">Gerar outro código</button>
+      </div>
+      <section id="lan" class="lan">
+        <h3>Na mesma rede ou por VPN</h3>
+        <p class="muted small">Quem estiver na sua rede pode digitar um destes endereços no lugar do convite.</p>
+        <ul id="addresses" class="addresses"></ul>
+      </section>
+    </div>
+  </dialog>
 
-    <section id="stage" hidden></section>
+  <!-- Nova sala -->
+  <dialog id="room-dialog" class="dialog">
+    <form id="room-form" autocomplete="off">
+      <header class="dialog-head"><h2 id="room-dialog-title">Nova sala</h2></header>
+      <label>Nome da sala
+        <input id="room-name-input" maxlength="32" required placeholder="Filmes">
+      </label>
+      <p class="muted small" id="room-dialog-note"></p>
+      <footer class="dialog-foot">
+        <button type="button" id="room-cancel" class="btn ghost">Cancelar</button>
+        <button type="submit" id="room-submit" class="btn primary">Criar sala</button>
+      </footer>
+    </form>
+  </dialog>
 
-    <section id="chat">
-      <p id="notice" role="status" hidden></p>
-      <ol id="messages"></ol>
-      <form id="chat-form">
-        <input id="message" maxlength="2000" placeholder="Mensagem" autocomplete="off">
-        <button type="submit" class="primary">Enviar</button>
-      </form>
-    </section>
-  </main>
+  <div id="toasts" class="toasts" role="status" aria-live="polite"></div>
 
   <script src="relay.js"></script>
+  <script src="store.js"></script>
+  <script src="audio.js"></script>
+  <script src="devices.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

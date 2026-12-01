@@ -1,6 +1,7 @@
 // Sem janela de terminal na versão final.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod notice;
 mod server;
 
 use serde::Serialize;
@@ -21,10 +22,15 @@ struct Address {
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 async fn start_server(
     host: State<'_, Host>,
     port: u16,
     password: String,
+    admin_token: String,
+    name: String,
+    fixed: bool,
+    rooms: Vec<String>,
 ) -> Result<Vec<Address>, String> {
     let mut task = host.0.lock().await;
     stop(&mut task).await;
@@ -32,7 +38,8 @@ async fn start_server(
     let listener = TcpListener::bind(("0.0.0.0", port))
         .await
         .map_err(|error| format!("Não consegui abrir a porta {port}: {error}"))?;
-    *task = Some(async_runtime::spawn(server::run(listener, password)));
+    let config = server::Config { admin_token, name, fixed, rooms };
+    *task = Some(async_runtime::spawn(server::run(listener, password, config)));
 
     Ok(addresses())
 }
@@ -59,6 +66,12 @@ fn open_page(page: String) -> Result<(), String> {
         .spawn()
         .map(drop)
         .map_err(|error| error.to_string())
+}
+
+/// Esconde a barra "está compartilhando sua tela" do navegador embutido.
+#[tauri::command]
+fn hide_share_notice() -> usize {
+    notice::hide()
 }
 
 async fn stop(task: &mut Option<JoinHandle<()>>) {
@@ -89,7 +102,8 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             start_server,
             stop_server,
-            open_page
+            open_page,
+            hide_share_notice
         ])
         .run(tauri::generate_context!())
         .expect("erro ao iniciar o aplicativo");

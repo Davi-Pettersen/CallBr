@@ -1,6 +1,6 @@
 # Política de privacidade do CallBr
 
-Atualizada em 28 de novembro de 2026.
+Atualizada em 1 de dezembro de 2026.
 
 O CallBr é um aplicativo para Windows feito por um desenvolvedor individual. Não tem
 conta, anúncios nem ferramentas de análise, e o desenvolvedor não tem servidor próprio e
@@ -10,7 +10,7 @@ conta, anúncios nem ferramentas de análise, e o desenvolvedor não tem servido
 
 | Dado | Para quê |
 |---|---|
-| Nome que você digita | identificar você na sala |
+| Perfil: nome, cor e ícone que você escolhe | identificar você na sala; é enviado aos participantes |
 | Senha da sala e código do convite | controlar quem entra |
 | Mensagens do chat | mostrar aos participantes |
 | Áudio do microfone | a call de voz |
@@ -22,12 +22,13 @@ conta, anúncios nem ferramentas de análise, e o desenvolvedor não tem servido
 - **Sala:** funciona no computador de quem a criou. O chat fica na memória (até 100
   mensagens) e é apagado quando a sala fecha.
 - **Voz e tela:** vão direto de um participante para o outro, criptografadas. Por causa
-  dessa ligação direta, os participantes podem ver o endereço IP uns dos outros.
-- **Convite pela internet:** a entrada na sala, a senha, o chat e os dados de conexão
-  passam por servidores públicos de mensagens da HiveMQ (`broker.hivemq.com`) e da EMQX
-  (`broker.emqx.io`), cifrados (AES-GCM) com uma chave tirada do código do convite. Quem
-  opera esses servidores pode ver endereços IP, horários e volume de tráfego, mas não o
-  conteúdo.
+  dessa ligação direta, os participantes podem ver o endereço IP uns dos outros. O corte
+  do eco (tirar da tela compartilhada as vozes da call) acontece só no seu computador.
+- **Convite pela internet:** a entrada na sala, a senha, o chat, o perfil e os dados de
+  conexão passam por servidores públicos de mensagens da HiveMQ (`broker.hivemq.com`) e da
+  EMQX (`broker.emqx.io`), cifrados (AES-GCM) com uma chave tirada do código do convite.
+  Quem opera esses servidores pode ver endereços IP, horários e volume de tráfego, mas
+  não o conteúdo.
 - **Descoberta de endereço:** servidores STUN do Google (`stun.l.google.com`) e da
   Cloudflare (`stun.cloudflare.com`) recebem seu endereço IP para informar como os outros
   podem alcançar você.
@@ -39,10 +40,20 @@ Esses serviços de terceiros têm as próprias políticas de privacidade.
 
 ## O que fica guardado no seu computador
 
-Seu nome, o modo escolhido, o convite ou endereço usado por último, os aparelhos de áudio
-escolhidos e o aceite das regras. Esses dados ficam na pasta de dados do app, no seu
-computador, e podem ser apagados desinstalando o app ou removendo essa pasta. A senha não
-é guardada.
+Tudo isto fica só na pasta de dados do app, no seu computador, sem nuvem e sem conta:
+
+- seu perfil (nome, cor e ícone);
+- os amigos que você já encontrou nas salas (nome, cor e ícone que eles escolheram), para
+  mostrar na tela inicial;
+- os servidores de salas fixas que você criou ou abriu: nome, código e lista de salas;
+- a **senha** de um servidor de salas fixas, **somente** se você marcar "Lembrar a senha
+  neste computador". Ela fica sem criptografia nessa pasta; não marque em computador
+  compartilhado;
+- a última escolha de convite ou endereço, os aparelhos de áudio, o volume dos sons, a
+  qualidade da tela e as outras opções, e o aceite das regras.
+
+Você pode apagar tudo desinstalando o app ou removendo essa pasta. Dentro do app dá para
+editar o perfil e remover servidores salvos.
 
 ## Com quem os dados são compartilhados
 
@@ -52,8 +63,8 @@ conexão. Nada é vendido.
 ## Seu controle
 
 Você pode silenciar o microfone, parar de compartilhar a tela, sair da sala, trocar o
-código do convite e desinstalar o app. Como o desenvolvedor não guarda dados seus, não há
-cadastro para consultar ou apagar.
+código do convite, trocar ou apagar o perfil e desinstalar o app. Como o desenvolvedor não
+guarda dados seus, não há cadastro para consultar ou apagar.
 
 ## Crianças
 

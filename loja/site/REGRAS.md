@@ -1,9 +1,10 @@
 # Regras de uso do CallBr
 
-Atualizado em 28 de novembro de 2026.
+Atualizado em 1 de dezembro de 2026.
 
-Ao usar o CallBr você concorda com estas regras. Elas valem para o nome que você usa,
-as mensagens do chat, a voz e tudo o que você mostrar ao compartilhar a tela.
+Ao usar o CallBr você concorda com estas regras. Elas valem para o nome, a cor e o ícone
+do seu perfil, o nome das salas, as mensagens do chat, a voz e tudo o que você mostrar ao
+compartilhar a tela.
 
 ## Não é permitido
 
@@ -19,11 +20,14 @@ as mensagens do chat, a voz e tudo o que você mostrar ao compartilhar a tela.
 A sala funciona no computador de quem a criou e só entra quem tiver o convite e a senha.
 O desenvolvedor não tem acesso às salas e não consegue ver o que acontece nelas.
 
+Num servidor de salas fixas, quem o criou é o administrador: aprova ou recusa os pedidos
+de novas salas e pode apagar salas.
+
 Se algo for contra as regras:
 
 1. Saia da sala.
-2. Se você criou a sala, feche-a (o histórico do chat é apagado), troque o código do
-   convite em **Outras opções** e a senha.
+2. Se você criou a sala ou o servidor, feche-o (o histórico do chat é apagado), gere outro
+   código de convite (botão de opções ao lado do nome da sala) e troque a senha.
 3. Denuncie.
 
 ## Como denunciar

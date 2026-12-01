@@ -9,92 +9,210 @@ const QUALITY = {
   '1080p60': { width: 1920, height: 1080, fps: 60, bitrate: 6_000_000 },
 };
 const MAX_CHAT_LINES = 300;
+// Mude o número quando as regras ou a política mudarem, para pedir o aceite de novo.
+const TERMS = '2';
 
 const $ = (id) => document.getElementById(id);
 const tauri = window.__TAURI__;
 
-let session = null; // tudo o que existe enquanto você está numa sala
-let mode = 'join';
+let session = null; // tudo o que existe enquanto você está num servidor ou sala
+let profile = null;
 
-// ---------- Entrada ----------
+// ---------- Utilidades de tela ----------
 
-function setMode(next) {
-  mode = next === 'host' ? 'host' : 'join';
-  for (const tab of document.querySelectorAll('[data-mode]')) {
-    tab.classList.toggle('active', tab.dataset.mode === mode);
+function h(tag, props = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(props)) {
+    if (value == null || value === false) continue;
+    if (key === 'class') node.className = value;
+    else if (key === 'text') node.textContent = value;
+    else if (key === 'dataset') Object.assign(node.dataset, value);
+    // A política de segurança do app não aceita o atributo style em texto.
+    else if (key === 'style') for (const [name, text] of Object.entries(value)) node.style.setProperty(name, text);
+    else if (key.startsWith('on')) node.addEventListener(key.slice(2), value);
+    else node.setAttribute(key, value === true ? '' : value);
   }
-  $('address-field').hidden = mode === 'host';
-  $('address').required = mode === 'join';
-  $('submit').textContent = mode === 'host' ? 'Criar sala' : 'Entrar na sala';
-  $('lobby-error').textContent = '';
+  for (const child of children.flat()) if (child != null && child !== false) node.append(child);
+  return node;
 }
 
-for (const tab of document.querySelectorAll('[data-mode]')) {
-  tab.addEventListener('click', () => setMode(tab.dataset.mode));
+function icon(name) {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('class', 'icon');
+  const use = document.createElementNS(ns, 'use');
+  use.setAttribute('href', `#i-${name}`);
+  svg.append(use);
+  return svg;
 }
-// Mude o número quando as regras ou a política mudarem, para pedir o aceite de novo.
-const TERMS = '1';
-$('accept').checked = localStorage.getItem('accepted') === TERMS;
+
+function setIcon(button, name) {
+  button.querySelector('use').setAttribute('href', `#i-${name}`);
+}
+
+function toast(text, kind = 'info') {
+  if (!text) return;
+  const list = $('toasts');
+  const item = h('div', { class: `toast ${kind}` }, icon(kind === 'ok' ? 'check' : 'bell'), h('span', { text }));
+  list.append(item);
+  while (list.children.length > 4) list.firstElementChild.remove();
+  setTimeout(() => {
+    item.classList.add('out');
+    setTimeout(() => item.remove(), 250);
+  }, kind === 'error' ? 6500 : 4200);
+}
+
+function copy(text, done) {
+  navigator.clipboard.writeText(text).then(() => toast(done, 'ok'), console.warn);
+}
+
+function volumeSlider(label, onChange, value = 1) {
+  const slider = h('input', { type: 'range', min: 0, max: 1, step: 0.05, title: label, 'aria-label': label });
+  slider.value = value;
+  slider.addEventListener('input', () => onChange(Number(slider.value)));
+  return slider;
+}
+
+function stopTracks(stream) {
+  stream?.getTracks().forEach((track) => track.stop());
+}
+
+// ---------- Páginas das regras ----------
+
 for (const link of document.querySelectorAll('[data-page]')) {
   link.addEventListener('click', () => {
     tauri?.core.invoke('open_page', { page: link.dataset.page }).catch(console.warn);
   });
 }
-$('name').value = localStorage.getItem('name') || '';
-$('address').value = localStorage.getItem('address') || '';
-setMode(localStorage.getItem('mode'));
+for (const close of document.querySelectorAll('[data-close]')) {
+  close.addEventListener('click', () => close.closest('dialog').close());
+}
 
-$('join-form').addEventListener('submit', async (event) => {
-  event.preventDefault();
-  const name = $('name').value.trim();
-  if (!name || session || !$('accept').checked) return;
-  localStorage.setItem('accepted', TERMS);
-  $('submit').disabled = true;
+// ---------- Entrada ----------
+
+function setTab(name) {
+  localStorage.setItem('tab', name);
+  for (const tab of document.querySelectorAll('.tab')) tab.setAttribute('aria-selected', String(tab.dataset.tab === name));
+  $('join-form').hidden = name !== 'join';
+  $('host-form').hidden = name !== 'host';
+  $('fixed-pane').hidden = name !== 'fixed';
   $('lobby-error').textContent = '';
+}
+
+for (const tab of document.querySelectorAll('.tab')) tab.addEventListener('click', () => setTab(tab.dataset.tab));
+
+function lobbyError(text) {
+  $('lobby-error').textContent = text;
+}
+
+function renderProfileCard() {
+  $('profile-name').textContent = profile?.name ?? 'Crie seu perfil';
+  $('profile-avatar').replaceChildren(avatar(profile, profile?.name ?? '?', 56));
+}
+
+function renderFriends() {
+  const friends = recentFriends(6);
+  $('friends').replaceChildren(...friends.map((friend) => h('li', {},
+    avatar(friend, friend.name, 28), h('span', { text: friend.name }), h('small', { text: ago(friend.seen) }))));
+  $('friends-empty').hidden = friends.length > 0;
+}
+
+function renderHubs() {
+  const hubs = loadHubs().sort((a, b) => (b.used ?? 0) - (a.used ?? 0));
+  $('hubs').replaceChildren(...hubs.map((hub) => {
+    const password = h('input', { type: 'password', placeholder: 'Senha', 'aria-label': `Senha de ${hub.name}` });
+    const sub = hub.mine
+      ? `Seu servidor · ${hub.rooms?.length ?? 1} ${hub.rooms?.length === 1 ? 'sala' : 'salas'}`
+      : 'Servidor de um amigo';
+    return h('li', {},
+      h('span', { class: 'hub-mark' }, icon('server')),
+      h('div', { class: 'hub-info' }, h('strong', { text: hub.name }), h('small', { text: sub })),
+      h('div', { class: 'hub-actions' },
+        hub.password ? null : password,
+        h('button', { type: 'button', class: 'btn small primary', text: hub.mine ? 'Abrir' : 'Entrar',
+          onclick: () => openHub(hub, password.value) }),
+        h('button', { type: 'button', class: 'icon-btn danger', 'aria-label': `Remover ${hub.name}`, title: 'Remover da lista',
+          onclick: () => {
+            removeHub(hub.code);
+            renderHubs();
+          } }, icon('trash'))));
+  }));
+}
+
+function checkReady() {
+  if (!profile) {
+    openProfileDialog(true);
+    return false;
+  }
+  if (!$('accept').checked) {
+    lobbyError('Aceite as regras e a política de privacidade para continuar.');
+    $('accept').focus();
+    return false;
+  }
+  return true;
+}
+
+$('join-form').addEventListener('submit', (event) => {
+  event.preventDefault();
+  const code = $('join-code').value.trim();
+  if (!code) return lobbyError('Cole o convite de quem criou a sala.');
+  begin({ mode: 'join', code, password: $('join-password').value });
+});
+
+$('host-form').addEventListener('submit', (event) => {
+  event.preventDefault();
+  const password = $('host-password').value;
+  if (!password) return lobbyError('Escolha uma senha para a sala.');
+  begin({ mode: 'host', fixed: false, name: $('host-name').value.trim(), password });
+});
+
+$('hub-add').addEventListener('click', () => {
+  $('hub-form').hidden = false;
+  $('hub-add').hidden = true;
+  $('hub-name-input').focus();
+});
+
+$('hub-cancel').addEventListener('click', () => {
+  $('hub-form').hidden = true;
+  $('hub-add').hidden = false;
+});
+
+$('hub-form').addEventListener('submit', (event) => {
+  event.preventDefault();
+  const name = $('hub-name-input').value.trim();
+  const password = $('hub-password-input').value;
+  if (!name || !password) return lobbyError('Dê um nome e uma senha ao servidor.');
+  const hub = {
+    code: newInviteCode(), name, mine: true, rooms: ['Geral'], used: Date.now(),
+    ...($('hub-remember').checked ? { password } : {}),
+  };
+  upsertHub(hub);
+  $('hub-form').reset();
+  $('hub-form').hidden = true;
+  $('hub-add').hidden = false;
+  renderHubs();
+  openHub(hub, password);
+});
+
+function openHub(hub, typed) {
+  const password = typed || hub.password || '';
+  if (!password) return lobbyError(`Digite a senha de ${hub.name}.`);
+  if (hub.mine) begin({ mode: 'host', fixed: true, name: hub.name, code: hub.code, password, hub });
+  else begin({ mode: 'join', code: hub.code, password });
+}
+
+async function begin(options) {
+  if (session || !checkReady()) return;
+  localStorage.setItem('accepted', TERMS);
+  lobbyError('');
+  for (const button of document.querySelectorAll('#lobby button[type="submit"]')) button.disabled = true;
   try {
-    await enter(name, $('password').value);
+    await enter(options);
   } catch (error) {
     leave(error.message || String(error));
   } finally {
-    $('submit').disabled = false;
+    for (const button of document.querySelectorAll('#lobby button[type="submit"]')) button.disabled = false;
   }
-});
-
-async function enter(name, password) {
-  const current = (session = {
-    name,
-    id: null,
-    ws: null,
-    hosting: mode === 'host',
-    invite: null,
-    people: new Map(),
-    mic: null,
-    muted: false,
-    screen: null,
-    quality: null,
-    audio: new AudioContext(),
-    timer: null,
-  });
-
-  let code = null; // convite pela internet
-  let url = null; // ou endereço direto (mesma rede, VPN)
-  if (current.hosting) {
-    if (!tauri) throw new Error('Criar sala só funciona no aplicativo.');
-    showAddresses(await tauri.core.invoke('start_server', { port: PORT, password }));
-    url = `ws://127.0.0.1:${PORT}`;
-  } else {
-    code = parseInviteCode($('address').value);
-    if (!code) url = toUrl($('address').value);
-  }
-
-  current.mic = await openSavedMic();
-  current.muted = !current.mic;
-  await connect(current, code ? new RelaySocket(code) : new WebSocket(url), password, Boolean(code));
-
-  localStorage.setItem('name', name);
-  localStorage.setItem('mode', mode);
-  if (!current.hosting) localStorage.setItem('address', $('address').value.trim());
-  else if (session === current) openInvite(current);
 }
 
 function toUrl(input) {
@@ -108,6 +226,68 @@ function toUrl(input) {
   } catch {
     throw new Error('Endereço inválido.');
   }
+}
+
+async function enter(options) {
+  const current = (session = {
+    profile,
+    name: profile.name,
+    id: null,
+    ws: null,
+    hosting: options.mode === 'host',
+    fixed: Boolean(options.fixed),
+    hubName: '',
+    admin: false,
+    adminToken: randomHex(16),
+    legacy: false,
+    rooms: [],
+    requests: [],
+    room: null,
+    roomName: '',
+    people: new Map(),
+    mic: null,
+    muted: false,
+    screen: null,
+    capture: null,
+    shareAudio: null,
+    quality: null,
+    audio: null,
+    invite: null,
+    code: null,
+    hubRecord: options.hub ?? null,
+    timer: null,
+    micTimer: null,
+    noticeTimer: null,
+  });
+  initAudio(current);
+
+  let url = null;
+  let code = null;
+  if (current.hosting) {
+    if (!tauri) throw new Error('Criar sala só funciona no aplicativo.');
+    const name = options.name || `Sala de ${profile.name}`;
+    const rooms = options.fixed ? (options.hub?.rooms?.length ? options.hub.rooms : ['Geral']) : [name];
+    showAddresses(await tauri.core.invoke('start_server', {
+      port: PORT, password: options.password, adminToken: current.adminToken, name, fixed: current.fixed, rooms,
+    }));
+    url = `ws://127.0.0.1:${PORT}`;
+    current.code = options.fixed ? options.hub.code : newInviteCode();
+  } else {
+    code = parseInviteCode(options.code);
+    if (!code) url = toUrl(options.code);
+    current.code = code;
+  }
+
+  current.mic = await openSavedMic();
+  current.muted = !current.mic;
+  await connect(current, code ? new RelaySocket(code) : new WebSocket(url), options.password, Boolean(code));
+
+  if (!current.hosting) localStorage.setItem('address', options.code.trim());
+  else if (session === current) openInvite(current);
+  if (session === current && current.fixed && !current.hosting && current.code) {
+    upsertHub({ code: current.code, name: current.hubName, mine: false, used: Date.now() });
+  }
+  if (session === current && current.hubRecord) upsertHub({ code: current.hubRecord.code, used: Date.now() });
 }
 
 function connect(current, socket, password, byInvite) {
@@ -125,11 +305,15 @@ function connect(current, socket, password, byInvite) {
       reject(new Error(text));
     }
 
-    ws.onopen = () => ws.send(JSON.stringify({ type: 'join', name: current.name, password }));
+    ws.onopen = () => ws.send(JSON.stringify({
+      type: 'join', v: 2, name: current.name, password,
+      profile: publicProfile(current.profile),
+      admin: current.hosting ? current.adminToken : undefined,
+    }));
     ws.onmessage = (event) => {
       if (session !== current) return;
       const message = JSON.parse(event.data);
-      if (message.type === 'error') {
+      if (message.type === 'error' && !joined) {
         fail(message.message);
       } else if (message.type === 'welcome') {
         joined = true;
@@ -154,13 +338,14 @@ function leave(reason = '') {
   const current = session;
   if (!current) return;
   setTheater(null);
+  if (current.screen) stopShare();
   if (current.ws) {
     current.ws.onclose = null;
     current.ws.close();
   }
   for (const person of [...current.people.values()]) removePerson(person);
   stopTracks(current.mic);
-  stopTracks(current.screen);
+  stopMicWatch(current);
   clearInterval(current.timer);
   current.audio.close();
   current.invite?.close();
@@ -169,47 +354,75 @@ function leave(reason = '') {
 
   $('messages').replaceChildren();
   $('addresses').replaceChildren();
-  $('host-info').hidden = true;
-  notice('');
   $('room').hidden = true;
   $('lobby').hidden = false;
-  $('lobby-error').textContent = reason;
+  renderFriends();
+  renderHubs();
+  lobbyError(reason);
 }
 
 // ---------- Mensagens do servidor ----------
 
-function onWelcome({ id, peers, history }) {
-  session.id = id;
+function onWelcome(message) {
+  const current = session;
+  current.id = message.id;
+  if (message.rooms) {
+    current.admin = Boolean(message.admin);
+    current.fixed = Boolean(message.hub?.fixed);
+    current.hubName = message.hub?.name || 'Sala';
+    current.rooms = message.rooms;
+    current.requests = message.requests ?? [];
+  } else {
+    // Servidor de uma versão antiga: uma sala só, e todo mundo já está nela.
+    current.legacy = true;
+    current.fixed = false;
+    current.hubName = 'Sala';
+    current.rooms = [{ id: 0, name: 'Sala', members: [] }];
+  }
   $('lobby').hidden = true;
   $('room').hidden = false;
-
-  const me = addPerson({ id, name: session.name, muted: session.muted });
-  if (session.mic) watchMic(session, session.mic);
-  listDevices();
-  // Quem já estava na sala é que inicia a conexão comigo.
-  peers.forEach(addPerson);
-  history.forEach(addMessage);
-
-  notice(session.mic ? '' : 'Sem microfone: você entrou só ouvindo.');
-  updateControls();
-  sendState();
-  session.timer = setInterval(updateSpeaking, 150);
+  startMicWatch(current);
+  current.timer = setInterval(updateSpeaking, 150);
+  if (current.legacy) onEntered({ room: 0, name: 'Sala', peers: message.peers, history: message.history });
+  else if (!current.fixed) send({ type: 'enter', room: current.rooms[0].id }); // sala rápida: entra sozinho
+  renderAll();
   $('message').focus();
 }
 
 function handle(message) {
-  const person = session.people.get(message.id);
+  const current = session;
+  const person = current.people.get(message.id);
   switch (message.type) {
+    case 'entered':
+      onEntered(message);
+      break;
+    case 'rooms':
+      current.rooms = message.rooms;
+      if (message.requests) current.requests = message.requests;
+      saveHubRooms();
+      renderRooms();
+      renderRequests();
+      renderHeader();
+      break;
+    case 'left':
+      leaveRoomLocally();
+      toast(message.reason, 'warn');
+      break;
     case 'peer-joined': {
+      if (current.room == null) break;
       const newcomer = addPerson(message);
       openConnection(newcomer, true);
       addNote(`${newcomer.name} entrou na sala`);
+      playSound('join');
+      renderAll();
       break;
     }
     case 'peer-left':
       if (!person) break;
       removePerson(person);
       addNote(`${person.name} saiu`);
+      playSound('leave');
+      renderAll();
       break;
     case 'state':
       if (!person) break;
@@ -224,6 +437,12 @@ function handle(message) {
     case 'chat':
       addMessage(message);
       break;
+    case 'notice':
+      toast(message.text, 'info');
+      break;
+    case 'error':
+      toast(message.message, 'error');
+      break;
   }
 }
 
@@ -232,18 +451,85 @@ function send(message) {
 }
 
 function sendState() {
-  const me = session.people.get(session.id);
-  me.muted = session.muted;
-  me.sharing = Boolean(session.screen);
-  paint(me);
-  send({ type: 'state', muted: me.muted, sharing: me.sharing });
+  const current = session;
+  if (!current) return;
+  const me = current.people.get(current.id);
+  if (me) {
+    me.muted = current.muted;
+    me.sharing = Boolean(current.screen);
+    paint(me);
+  }
+  send({ type: 'state', muted: current.muted, sharing: Boolean(current.screen) });
 }
+
+// ---------- Salas ----------
+
+function onEntered({ room, name, peers, history }) {
+  const current = session;
+  clearRoom(current);
+  current.room = room;
+  current.roomName = name;
+  const me = addPerson({ id: current.id, name: current.name, profile: publicProfile(current.profile), muted: current.muted });
+  if (current.mic) watchVoice(me, current.mic);
+  // Quem já estava na sala é que inicia a conexão comigo.
+  peers.forEach(addPerson);
+  $('messages').replaceChildren();
+  history.forEach((entry) => addMessage(entry, { silent: true }));
+  playSound('enter');
+  renderAll();
+  sendState();
+}
+
+function clearRoom(current) {
+  if (current.screen) stopShare();
+  for (const person of [...current.people.values()]) removePerson(person);
+  current.room = null;
+  current.roomName = '';
+}
+
+function leaveRoomLocally() {
+  clearRoom(session);
+  $('messages').replaceChildren();
+  renderAll();
+}
+
+function enterRoom(id) {
+  if (session?.room === id) return;
+  send({ type: 'enter', room: id });
+}
+
+function saveHubRooms() {
+  const current = session;
+  if (!current?.admin || !current.fixed || !current.hubRecord) return;
+  const names = current.rooms.map((room) => room.name);
+  upsertHub({ code: current.hubRecord.code, rooms: names });
+}
+
+$('new-room').addEventListener('click', () => {
+  const current = session;
+  $('room-dialog-title').textContent = current.admin ? 'Nova sala' : 'Pedir uma sala';
+  $('room-dialog-note').textContent = current.admin
+    ? 'A sala fica guardada neste servidor.'
+    : 'O administrador precisa aprovar o pedido.';
+  $('room-submit').textContent = current.admin ? 'Criar sala' : 'Enviar pedido';
+  $('room-name-input').value = '';
+  $('room-dialog').showModal();
+  $('room-name-input').focus();
+});
+$('room-cancel').addEventListener('click', () => $('room-dialog').close());
+$('room-form').addEventListener('submit', (event) => {
+  event.preventDefault();
+  const name = $('room-name-input').value.trim();
+  if (name) send({ type: 'create-room', name });
+  $('room-dialog').close();
+});
 
 // ---------- Pessoas ----------
 
-function addPerson({ id, name, muted = false, sharing = false }) {
+function addPerson({ id, name, profile: personProfile = null, muted = false, sharing = false }) {
+  const current = session;
   const person = {
-    id, name, muted, sharing,
+    id, name, profile: personProfile, muted, sharing,
     volume: 1,
     pc: null,
     micSender: null,
@@ -251,45 +537,188 @@ function addPerson({ id, name, muted = false, sharing = false }) {
     voice: null,
     source: null,
     meter: null,
+    tap: null,
     tile: null,
+    voiceTile: null,
+    shot: null,
   };
-
-  const isMe = id === session.id;
-  person.item = element('li');
-  person.status = element('span', 'status');
-  const row = element('div', 'who');
-  row.append(element('span', 'name', isMe ? `${name} (você)` : name), person.status);
-  person.item.append(row);
-  if (!isMe) {
-    person.item.append(volumeSlider(`Volume de ${name}`, (volume) => {
-      person.volume = volume;
-      if (person.voice) person.voice.volume = volume;
-    }));
-  }
-
-  $('people').append(person.item);
-  session.people.set(id, person);
-  paint(person);
+  current.people.set(id, person);
+  if (id !== current.id) rememberFriend(id, name, personProfile);
   return person;
 }
 
 function removePerson(person) {
   person.pc?.close();
   person.source?.disconnect();
+  person.tap?.stop();
   if (person.voice) person.voice.srcObject = null;
   removeScreen(person);
-  person.item.remove();
+  person.voiceTile?.remove();
   session.people.delete(person.id);
 }
 
-function paint(person) {
+// Atualiza o bloco da pessoa (mudo, conexão, tela) sem refazer a sala toda.
+function paintTile(person) {
+  const tile = person.voiceTile;
+  if (!tile) return;
+  tile.querySelector('.who .icon').toggleAttribute('hidden', !person.muted);
   const notes = [];
-  if (person.muted) notes.push('mudo');
-  if (person.sharing) notes.push('na tela');
   const link = person.pc?.connectionState;
+  if (person.sharing) notes.push('compartilhando a tela');
   if (link === 'failed' || link === 'disconnected') notes.push('sem conexão');
   else if (link === 'new' || link === 'connecting') notes.push('conectando…');
-  person.status.textContent = notes.join(' · ');
+  tile.querySelector('.state').textContent = notes.join(' · ');
+}
+
+function paint(person) {
+  paintTile(person);
+  renderRooms();
+}
+
+function setPersonVolume(person, volume) {
+  person.volume = volume;
+  if (person.voice) person.voice.volume = volume;
+  if (person.tap) person.tap.gain.gain.value = volume;
+}
+
+function voiceTile(person) {
+  if (person.voiceTile) return person.voiceTile;
+  const me = person.id === session.id;
+  person.voiceTile = h('div', { class: 'voice', dataset: { pid: person.id } },
+    avatar(person.profile, person.name, null),
+    h('div', { class: 'who' }, h('span', { text: me ? `${person.name} (você)` : person.name }), icon('mic-off')),
+    h('div', { class: 'state' }),
+    me ? null : volumeSlider(`Volume de ${person.name}`, (volume) => setPersonVolume(person, volume), person.volume));
+  paintTile(person);
+  return person.voiceTile;
+}
+
+// ---------- Desenho da tela da sala ----------
+
+function renderAll() {
+  const current = session;
+  if (!current) return;
+  renderHeader();
+  renderRooms();
+  renderRequests();
+  renderStageLayout();
+  updateControls();
+}
+
+function renderHeader() {
+  const current = session;
+  $('hub-name').textContent = current.hubName;
+  $('hub-sub').textContent = current.fixed
+    ? (current.admin ? 'Servidor de salas fixas · você administra' : 'Servidor de salas fixas')
+    : 'Sala rápida';
+  $('rooms-title').textContent = current.fixed ? 'Salas' : 'Na sala';
+  $('new-room').hidden = !current.fixed;
+  $('new-room').setAttribute('aria-label', current.admin ? 'Nova sala' : 'Pedir uma sala');
+  const inRoom = current.room != null;
+  $('main-title').textContent = inRoom ? current.roomName : current.hubName;
+  const count = current.people.size;
+  $('main-count').textContent = inRoom ? `${count} ${count === 1 ? 'pessoa' : 'pessoas'}` : '';
+  $('chat-title').textContent = inRoom ? `Chat · ${current.roomName}` : 'Chat';
+  $('me-name').textContent = current.name;
+  $('me-avatar').replaceChildren(avatar(publicProfile(current.profile), current.name, 32));
+  const hasInvite = Boolean(current.code);
+  $('invite-chip').hidden = !hasInvite;
+  $('invite-more').hidden = !hasInvite;
+  if (hasInvite) $('invite-text').textContent = current.hosting && !current.inviteOnline ? 'Criando convite…' : current.code;
+}
+
+function memberRow(member, me) {
+  const row = h('li', { class: `member${member.muted ? ' muted-person' : ''}`, dataset: { pid: member.id } },
+    avatar(member.profile, member.name, 24),
+    h('span', { class: 'name', text: me ? `${member.name} (você)` : member.name }),
+    member.sharing ? icon('monitor') : null,
+    member.muted ? icon('mic-off') : null);
+  return row;
+}
+
+function renderRooms() {
+  const current = session;
+  if (!current) return;
+  const solo = !current.fixed;
+  $('rooms').replaceChildren(...current.rooms.map((room) => {
+    const here = room.id === current.room;
+    const members = here ? [...current.people.values()] : room.members;
+    const list = h('ul', { class: 'members' }, members.map((member) => memberRow(member, member.id === current.id)));
+    const row = h('button', {
+      type: 'button', class: 'room-row', title: here ? 'Você está nesta sala' : 'Entrar nesta sala',
+      'aria-current': here ? 'true' : null, onclick: () => enterRoom(room.id),
+    }, icon('volume'), h('span', { class: 'name', text: room.name }), h('span', { class: 'count', text: String(members.length) }));
+    let remove = null;
+    if (current.admin && current.fixed) {
+      remove = h('button', { type: 'button', class: 'icon-btn danger', 'aria-label': `Remover a sala ${room.name}`, title: 'Remover sala' }, icon('trash'));
+      let armed = false;
+      remove.addEventListener('click', () => {
+        if (!armed) {
+          armed = true;
+          remove.title = 'Clique de novo para remover';
+          toast(`Clique de novo para remover "${room.name}".`, 'warn');
+          setTimeout(() => (armed = false), 3500);
+          return;
+        }
+        send({ type: 'delete-room', room: room.id });
+      });
+    }
+    return h('li', { class: `room-item${here ? ' here' : ''}${solo ? ' solo' : ''}` }, row, remove, list);
+  }));
+}
+
+function renderRequests() {
+  const current = session;
+  const requests = current?.admin ? current.requests : [];
+  $('requests').hidden = requests.length === 0;
+  $('request-list').replaceChildren(...requests.map((request) => h('li', {},
+    h('p', {}, h('b', { text: request.fromName || 'Alguém' }), ' pediu a sala ', h('b', { text: request.name })),
+    h('div', { class: 'row' },
+      h('button', { type: 'button', class: 'btn small primary', text: 'Aprovar', onclick: () => send({ type: 'approve', request: request.id }) }),
+      h('button', { type: 'button', class: 'btn small ghost', text: 'Recusar', onclick: () => send({ type: 'reject', request: request.id }) })))));
+}
+
+// Quem está na sala aparece em blocos grandes; com tela compartilhada, a tela
+// ocupa o espaço e as pessoas passam para uma faixa.
+function renderStageLayout() {
+  const current = session;
+  if (!current) return;
+  const inRoom = current.room != null;
+  $('pick-room').hidden = inRoom || !current.fixed;
+  $('voices').hidden = !inRoom;
+  const screens = $('screens').childElementCount > 0;
+  $('screens').hidden = !screens;
+  $('voices').classList.toggle('compact', screens);
+  const nodes = [...current.people.values()].map(voiceTile);
+  if (current.people.size <= 1 && !screens) {
+    nodes.push(h('p', {
+      class: 'alone',
+      text: current.code ? 'Você está sozinho por aqui. Mande o convite para chamar alguém.' : 'Você está sozinho por aqui.',
+    }));
+  }
+  $('voices').replaceChildren(...nodes);
+}
+
+function updateControls() {
+  const current = session;
+  if (!current) return;
+  const sharing = Boolean(current.screen);
+  const inRoom = current.room != null;
+  const silent = current.muted || !current.mic;
+  const mic = $('mic');
+  mic.classList.toggle('off', silent);
+  setIcon(mic, silent ? 'mic-off' : 'mic');
+  mic.querySelector('span').textContent = !current.mic ? 'Ativar microfone' : current.muted ? 'Desmutar' : 'Mutar';
+  mic.setAttribute('aria-label', mic.querySelector('span').textContent);
+  const share = $('share');
+  share.classList.toggle('live', sharing);
+  share.disabled = !inRoom;
+  share.querySelector('span').textContent = sharing ? 'Parar de compartilhar' : 'Compartilhar tela';
+  $('sharing-pill').hidden = !sharing;
+  const leaveButton = $('leave');
+  const leavesRoom = current.fixed && inRoom;
+  leaveButton.querySelector('span').textContent = leavesRoom ? 'Sair da sala' : current.fixed ? 'Sair do servidor' : 'Sair';
+  $('me-state').textContent = !inRoom ? 'No servidor' : silent ? 'Microfone desligado' : 'Falando com a sala';
 }
 
 // ---------- Conexão direta entre os PCs (WebRTC) ----------
@@ -347,7 +776,7 @@ function sendSignal(person, data) {
 }
 
 async function onSignal(from, { description, candidate }) {
-  const person = session.people.get(from);
+  const person = session?.people.get(from);
   if (!person) return;
   const pc = person.pc || openConnection(person, false);
 
@@ -375,66 +804,6 @@ async function onSignal(from, { description, candidate }) {
 
 // ---------- Voz ----------
 
-// deviceId vazio é o microfone padrão do Windows.
-async function openMic(deviceId = '') {
-  const audio = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
-  if (deviceId) audio.deviceId = { exact: deviceId };
-  try {
-    const stream = await navigator.mediaDevices.getUserMedia({ audio });
-    stream.choice = deviceId;
-    return stream;
-  } catch (error) {
-    console.warn(error);
-    return null;
-  }
-}
-
-// O microfone salvo pode estar desconectado: aí vale o padrão.
-async function openSavedMic() {
-  const saved = localStorage.getItem('mic');
-  return (saved && (await openMic(saved))) || openMic();
-}
-
-// Põe um microfone no lugar do atual sem derrubar a call.
-function useMic(current, mic) {
-  const old = current.mic;
-  const [track] = mic.getAudioTracks();
-  current.mic = mic;
-  if (!old) current.muted = false;
-  track.enabled = !current.muted;
-  for (const person of current.people.values()) {
-    if (person.micSender) person.micSender.replaceTrack(track).catch(console.warn);
-    else if (person.pc) person.micSender = person.pc.addTrack(track, mic);
-  }
-  stopTracks(old);
-  watchMic(current, mic);
-  updateControls();
-  sendState();
-  listDevices();
-}
-
-function watchMic(current, mic) {
-  watchVoice(current.people.get(current.id), mic);
-  mic.getAudioTracks()[0].onended = () => recoverMic(current, mic);
-}
-
-// O microfone em uso sumiu (cabo puxado, fone desligado): passa para outro.
-async function recoverMic(current, lost) {
-  if (session !== current || current.mic !== lost) return;
-  const mic = await openSavedMic();
-  if (session !== current || current.mic !== lost) return stopTracks(mic);
-  if (mic) {
-    useMic(current, mic);
-    notice('O microfone foi desconectado. Agora estou usando outro.');
-  } else {
-    current.mic = null;
-    current.muted = true;
-    notice('O microfone foi desconectado.');
-    updateControls();
-    sendState();
-  }
-}
-
 function playVoice(person, stream) {
   if (!person.voice) {
     person.voice = new Audio();
@@ -444,6 +813,8 @@ function playVoice(person, stream) {
   person.voice.srcObject = stream;
   person.voice.play().catch(console.warn);
   watchVoice(person, stream);
+  person.tap?.stop();
+  person.tap = tapStream(session, stream, person.volume);
 }
 
 // Bolinha verde em quem está falando.
@@ -458,13 +829,16 @@ function watchVoice(person, stream) {
 const samples = new Uint8Array(512);
 
 function updateSpeaking() {
-  for (const person of session.people.values()) {
+  const current = session;
+  if (!current) return;
+  for (const person of current.people.values()) {
     let loudest = 0;
     if (person.meter && !person.muted) {
       person.meter.getByteTimeDomainData(samples);
       for (const sample of samples) loudest = Math.max(loudest, Math.abs(sample - 128));
     }
-    person.item.classList.toggle('speaking', loudest > 5);
+    const speaking = loudest > 5;
+    for (const node of document.querySelectorAll(`[data-pid="${person.id}"]`)) node.classList.toggle('speaking', speaking);
   }
 }
 
@@ -474,6 +848,7 @@ $('mic').addEventListener('click', async () => {
   if (current.mic) {
     current.muted = !current.muted;
     current.mic.getAudioTracks()[0].enabled = !current.muted;
+    playSound(current.muted ? 'mute' : 'unmute');
     updateControls();
     sendState();
     return;
@@ -482,69 +857,9 @@ $('mic').addEventListener('click', async () => {
   const mic = await openSavedMic();
   $('mic').disabled = false;
   if (session !== current) return stopTracks(mic);
-  if (!mic) return notice('Não consegui acessar o microfone.');
-  notice('');
+  if (!mic) return toast('Não consegui acessar o microfone.', 'warn');
   useMic(current, mic);
 });
-
-// ---------- Escolha de microfone e fone ----------
-
-async function listDevices() {
-  const devices = await navigator.mediaDevices.enumerateDevices().catch(() => []);
-  // O campo do microfone mostra o que está em uso de verdade.
-  const mic = session?.mic?.choice ?? localStorage.getItem('mic');
-  fillDevices($('mic-device'), devices, 'audioinput', mic, 'Microfone');
-  fillDevices($('speaker-device'), devices, 'audiooutput', localStorage.getItem('speaker'), 'Saída');
-  applyOutputToAll();
-}
-
-function fillDevices(select, devices, kind, chosen, unnamed) {
-  // "default" e "communications" são apelidos de aparelhos que já estão na lista.
-  const found = devices.filter((device) =>
-    device.kind === kind && !['', 'default', 'communications'].includes(device.deviceId));
-  select.replaceChildren(
-    new Option('Padrão do Windows', ''),
-    ...found.map((device, index) => new Option(device.label || `${unnamed} ${index + 1}`, device.deviceId)),
-  );
-  // Aparelho desconectado aparece como padrão, mas a escolha continua guardada.
-  select.value = found.some((device) => device.deviceId === chosen) ? chosen : '';
-}
-
-// Vale para as vozes e para o som das telas.
-function applyOutput(media) {
-  media.setSinkId?.($('speaker-device').value).catch(console.warn);
-}
-
-function applyOutputToAll() {
-  for (const person of session?.people.values() ?? []) {
-    if (person.voice) applyOutput(person.voice);
-    if (person.tile) applyOutput(person.tile.querySelector('video'));
-  }
-}
-
-$('mic-device').addEventListener('change', async () => {
-  const current = session;
-  if (!current) return;
-  const chosen = $('mic-device').value;
-  $('mic-device').disabled = true;
-  const mic = await openMic(chosen);
-  $('mic-device').disabled = false;
-  if (session !== current) return stopTracks(mic);
-  if (!mic) {
-    notice('Não consegui usar esse microfone.');
-    return listDevices();
-  }
-  localStorage.setItem('mic', chosen);
-  notice('');
-  useMic(current, mic);
-});
-
-$('speaker-device').addEventListener('change', () => {
-  localStorage.setItem('speaker', $('speaker-device').value);
-  applyOutputToAll();
-});
-
-navigator.mediaDevices?.addEventListener('devicechange', listDevices);
 
 // ---------- Compartilhamento de tela ----------
 
@@ -552,21 +867,21 @@ $('share').addEventListener('click', () => (session?.screen ? stopShare() : star
 
 async function startShare() {
   const current = session;
-  if (!current) return;
-  const quality = QUALITY[$('quality').value];
-  const withAudio = $('share-audio').checked;
+  if (!current || current.room == null) return;
+  const settings = loadSettings();
+  const quality = QUALITY[settings.quality] ?? QUALITY['1080p30'];
 
   $('share').disabled = true;
-  let stream;
+  let capture;
   try {
-    stream = await navigator.mediaDevices.getDisplayMedia({
+    capture = await navigator.mediaDevices.getDisplayMedia({
       video: {
         width: { max: quality.width },
         height: { max: quality.height },
         frameRate: { ideal: quality.fps, max: quality.fps },
       },
-      // restrictOwnAudio tira do som do PC as vozes que o próprio app toca (evita eco).
-      audio: withAudio && {
+      // Em versões novas do Windows isto tira do som do PC o áudio do próprio app.
+      audio: settings.shareAudio && {
         echoCancellation: false,
         noiseSuppression: false,
         autoGainControl: false,
@@ -576,38 +891,64 @@ async function startShare() {
     });
   } catch (error) {
     // NotAllowedError é só a pessoa fechando a janela de escolha.
-    if (error.name !== 'NotAllowedError') notice(`Não consegui capturar a tela: ${error.message}`);
+    if (error.name !== 'NotAllowedError') toast(`Não consegui capturar a tela: ${error.message}`, 'error');
     return;
   } finally {
-    $('share').disabled = false;
+    $('share').disabled = session?.room == null;
   }
-  if (session !== current) return stopTracks(stream);
+  if (session !== current || current.room == null) return stopTracks(capture);
 
-  const [video] = stream.getVideoTracks();
+  let shared;
+  try {
+    shared = await prepareShareAudio(current, capture, settings);
+  } catch (error) {
+    console.warn(error);
+    shared = { stream: capture, processed: false, stop() {} };
+  }
+  if (session !== current) {
+    shared.stop();
+    return stopTracks(capture);
+  }
+
+  const [video] = capture.getVideoTracks();
   if (quality.fps > 30) video.contentHint = 'motion';
   video.onended = () => {
-    if (session?.screen === stream) stopShare();
+    if (session?.capture === capture) stopShare();
   };
-  current.screen = stream;
+  current.capture = capture;
+  current.screen = shared.stream;
+  current.shareAudio = shared;
   current.quality = quality;
   for (const person of current.people.values()) {
     if (person.pc) sendScreen(person);
   }
-  notice(withAudio && !stream.getAudioTracks().length
-    ? 'A tela está sendo enviada sem som. Para ter som, escolha a tela inteira e marque a opção de áudio.'
-    : '');
+  if (settings.hideNotice && tauri) {
+    // O aviso do navegador demora um instante para aparecer, então tentamos de novo.
+    const hide = () => tauri.core.invoke('hide_share_notice').catch(() => {});
+    setTimeout(hide, 250);
+    current.noticeTimer = setInterval(hide, 800);
+  }
+  if (settings.shareAudio && !capture.getAudioTracks().length) {
+    toast('A tela está sendo enviada sem som. Para ter som, escolha a tela inteira e marque a opção de áudio.', 'warn');
+  }
   updateControls();
   sendState();
 }
 
 function stopShare() {
-  stopTracks(session.screen);
-  session.screen = null;
-  for (const person of session.people.values()) {
+  const current = session;
+  if (!current?.screen) return;
+  clearInterval(current.noticeTimer);
+  current.shareAudio?.stop();
+  stopTracks(current.capture);
+  stopTracks(current.screen);
+  current.screen = null;
+  current.capture = null;
+  current.shareAudio = null;
+  for (const person of current.people.values()) {
     for (const sender of person.screenSenders) person.pc.removeTrack(sender);
     person.screenSenders = [];
   }
-  notice('');
   updateControls();
   sendState();
 }
@@ -646,26 +987,20 @@ async function limitScreen(person) {
 
 function showScreen(person, stream) {
   if (!person.tile) {
-    const tile = element('figure', 'tile');
-    const video = element('video');
-    video.autoplay = true;
-    video.playsInline = true;
+    const video = h('video', { autoplay: true, playsinline: true });
     applyOutput(video);
-    const expand = element('button', 'expand', 'Tela cheia');
-    expand.type = 'button';
-    const toggle = () => setTheater(tile.classList.contains('focused') ? null : tile);
+    const expand = h('button', { type: 'button', class: 'icon-btn', title: 'Tela cheia', 'aria-label': 'Tela cheia' }, icon('expand'));
+    const toggle = () => setTheater(person.tile.classList.contains('focused') ? null : person.tile);
     expand.addEventListener('click', toggle);
     video.addEventListener('dblclick', toggle);
-
-    const caption = element('figcaption');
-    caption.append(
-      element('span', '', `Tela de ${person.name}`),
-      volumeSlider(`Volume da tela de ${person.name}`, (volume) => (video.volume = volume)),
-      expand,
-    );
-    tile.append(video, caption);
-    $('stage').append(tile);
-    person.tile = tile;
+    person.tile = h('figure', { class: 'tile' }, video,
+      h('figcaption', {}, avatar(person.profile, person.name, 24), h('span', { text: `Tela de ${person.name}` }),
+        volumeSlider(`Volume da tela de ${person.name}`, (volume) => {
+          video.volume = volume;
+          if (person.tile.tap) person.tile.tap.gain.gain.value = volume;
+        }),
+        expand));
+    $('screens').append(person.tile);
   }
   const video = person.tile.querySelector('video');
   if (video.srcObject !== stream) {
@@ -676,24 +1011,24 @@ function showScreen(person, stream) {
       if (!stream.getVideoTracks().length && video.srcObject === stream) removeScreen(person);
     };
   }
-  $('stage').hidden = false;
+  // O áudio da tela também entra na referência do cancelador de eco.
+  if (!person.tile.tap) person.tile.tap = tapStream(session, stream, video.volume);
+  renderStageLayout();
 }
 
 function removeScreen(person) {
   if (!person.tile) return;
   if (person.tile.classList.contains('focused')) setTheater(null);
+  person.tile.tap?.stop();
   person.tile.querySelector('video').srcObject = null;
   person.tile.remove();
   person.tile = null;
-  $('stage').hidden = !$('stage').childElementCount;
+  if (session) renderStageLayout();
 }
 
 function setTheater(focused) {
   const was = document.body.classList.contains('theater');
-  for (const tile of $('stage').children) {
-    tile.classList.toggle('focused', tile === focused);
-    tile.querySelector('.expand').textContent = tile === focused ? 'Sair da tela cheia' : 'Tela cheia';
-  }
+  for (const tile of $('screens').children) tile.classList.toggle('focused', tile === focused);
   document.body.classList.toggle('theater', Boolean(focused));
   if (was !== Boolean(focused)) {
     tauri?.window.getCurrentWindow().setFullscreen(Boolean(focused)).catch(console.warn);
@@ -701,30 +1036,42 @@ function setTheater(focused) {
 }
 
 document.addEventListener('keydown', (event) => {
-  if (event.key === 'Escape') setTheater(null);
+  if (event.key === 'Escape' && document.body.classList.contains('theater')) setTheater(null);
 });
 
-// ---------- Chat e interface ----------
+// ---------- Chat ----------
 
 $('chat-form').addEventListener('submit', (event) => {
   event.preventDefault();
   const text = $('message').value.trim();
-  if (!text) return;
+  if (!text || session?.room == null) return;
   send({ type: 'chat', text });
   $('message').value = '';
 });
 
-$('leave').addEventListener('click', () => leave());
+$('leave').addEventListener('click', () => {
+  const current = session;
+  if (current?.fixed && current.room != null) {
+    send({ type: 'leave' });
+    leaveRoomLocally();
+  } else leave();
+});
 
-function addMessage({ name, text, at }) {
+function addMessage({ from, name, profile: senderProfile, text, at }, { silent = false } = {}) {
+  const current = session;
+  const list = $('messages');
+  const last = list.lastElementChild;
+  const continued = last?.dataset.from === String(from) && at - Number(last.dataset.at) < 120_000;
+  const mine = from === current.id;
   const time = new Date(at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
-  const item = element('li');
-  item.append(element('strong', '', name), element('time', '', time), element('div', '', text));
-  appendToChat(item);
+  appendToChat(h('li', { class: `msg${mine ? ' mine' : ''}${continued ? ' cont' : ''}`, dataset: { from, at } },
+    avatar(senderProfile, name, 32),
+    h('div', {}, h('div', { class: 'head' }, h('strong', { text: name }), h('time', { text: time })), h('div', { class: 'text', text }))));
+  if (!silent && !mine) playSound('message');
 }
 
 function addNote(text) {
-  appendToChat(element('li', 'note', text));
+  appendToChat(h('li', { class: 'note', text }));
 }
 
 function appendToChat(item) {
@@ -735,85 +1082,164 @@ function appendToChat(item) {
   if (atBottom) list.scrollTop = list.scrollHeight;
 }
 
-function updateControls() {
-  const sharing = Boolean(session.screen);
-  $('mic').textContent = !session.mic ? 'Ativar microfone' : session.muted ? 'Desmutar microfone' : 'Mutar microfone';
-  $('mic').classList.toggle('off', session.muted);
-  $('share').textContent = sharing ? 'Parar de compartilhar' : 'Compartilhar tela';
-  $('share').classList.toggle('live', sharing);
-  $('quality').disabled = sharing;
-  $('share-audio').disabled = sharing;
-}
+// ---------- Convite ----------
 
 function showAddresses(addresses) {
-  $('addresses').replaceChildren(...addresses.map(({ name, ip }) => {
-    const button = element('button', 'address');
-    button.type = 'button';
-    button.append(element('strong', '', ip), element('small', '', name));
-    button.addEventListener('click', () => copy(ip, `Endereço copiado: ${ip}`));
-    const item = element('li');
-    item.append(button);
-    return item;
-  }));
-  $('host-info').hidden = false;
+  $('addresses').replaceChildren(...addresses.map(({ name, ip }) => h('li', {},
+    h('button', { type: 'button', onclick: () => copy(ip, `Endereço copiado: ${ip}`) },
+      h('strong', { text: ip }), h('small', { text: name })))));
 }
 
-function copy(text, done) {
-  navigator.clipboard.writeText(text).then(() => notice(done), console.warn);
-}
-
-// ---------- Convite pela internet (quem criou a sala) ----------
-
-// O código fica salvo: os amigos usam o mesmo da próxima vez.
 function openInvite(current) {
-  const code = parseInviteCode(localStorage.getItem('invite') ?? '') ?? newInviteCode();
-  localStorage.setItem('invite', code);
-  showInvite(null, 'Criando convite…');
-  current.invite = hostInvite(code, `ws://127.0.0.1:${PORT}`, (online) => {
-    if (session === current) showInvite(online ? code : null, 'Sem internet. Tentando de novo…');
+  current.inviteOnline = false;
+  current.invite?.close();
+  current.invite = hostInvite(current.code, `ws://127.0.0.1:${PORT}`, (online) => {
+    if (session !== current) return;
+    current.inviteOnline = online;
+    $('invite-text').textContent = online ? current.code : 'Sem internet. Tentando de novo…';
+    $('invite-big').textContent = current.code;
   });
+  renderHeader();
 }
 
-function showInvite(code, waiting) {
-  $('invite').textContent = code ?? waiting;
-  $('invite').disabled = !code;
-}
-
-$('invite').addEventListener('click', () => copy($('invite').textContent, 'Convite copiado.'));
-
-$('new-invite').addEventListener('click', () => {
-  if (!session?.invite) return;
-  session.invite.close();
-  localStorage.removeItem('invite');
-  openInvite(session);
-  notice('Código trocado. Quem usava o antigo precisa do novo.');
+$('invite-chip').addEventListener('click', () => {
+  if (session?.code) copy(session.code, 'Convite copiado.');
 });
 
-function notice(text) {
-  $('notice').textContent = text;
-  $('notice').hidden = !text;
+$('invite-more').addEventListener('click', () => {
+  const current = session;
+  $('invite-big').textContent = current.code;
+  $('invite-new').hidden = !current.hosting;
+  $('lan').hidden = !current.hosting;
+  $('invite-explain').textContent = current.hosting
+    ? 'Mande este código e a senha para quem vai entrar. Ninguém precisa instalar nada além do app.'
+    : 'Este é o código que você usou para entrar.';
+  $('invite-dialog').showModal();
+});
+
+$('invite-big').addEventListener('click', () => session?.code && copy(session.code, 'Convite copiado.'));
+$('invite-copy').addEventListener('click', () => session?.code && copy(session.code, 'Convite copiado.'));
+
+$('invite-new').addEventListener('click', () => {
+  const current = session;
+  if (!current?.hosting) return;
+  const oldCode = current.code;
+  current.code = newInviteCode();
+  if (current.hubRecord) {
+    removeHub(oldCode);
+    current.hubRecord = { ...current.hubRecord, code: current.code };
+    upsertHub(current.hubRecord);
+  }
+  openInvite(current);
+  $('invite-big').textContent = current.code;
+  toast('Código trocado. Quem usava o antigo precisa do novo.', 'ok');
+});
+
+// ---------- Perfil ----------
+
+let draft = null;
+
+function drawProfilePreview() {
+  $('profile-preview').replaceChildren(avatar(draft, draft.name || '?', 112));
+  for (const button of document.querySelectorAll('#swatches button')) {
+    button.setAttribute('aria-pressed', String(Number(button.dataset.color) === draft.color));
+  }
+  for (const button of document.querySelectorAll('#emoji-grid button')) {
+    button.setAttribute('aria-pressed', String(button.dataset.emoji === draft.emoji));
+  }
 }
 
-function element(tag, className = '', text = '') {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text) node.textContent = text;
-  return node;
+function openProfileDialog(first = false) {
+  draft = { ...(profile ?? newProfile((localStorage.getItem('name') || '').trim())) };
+  $('profile-title').textContent = first ? 'Crie o seu perfil' : 'Seu perfil';
+  $('profile-name-field').value = draft.name;
+  $('profile-cancel').hidden = first && !profile;
+  $('swatches').replaceChildren(...AVATAR_HUES.map((hue, index) => h('button', {
+    type: 'button', class: 'swatch', dataset: { color: index }, 'aria-label': `Cor ${index + 1}`,
+    style: { '--hue': hue }, onclick: () => {
+      draft.color = index;
+      drawProfilePreview();
+    },
+  }, icon('check'))));
+  $('emoji-grid').replaceChildren(
+    h('button', { type: 'button', class: 'none', dataset: { emoji: '' }, title: 'Usar as letras do nome', text: 'Aa', onclick: () => {
+      draft.emoji = '';
+      drawProfilePreview();
+    } }),
+    ...EMOJIS.map((emoji) => h('button', { type: 'button', dataset: { emoji }, text: emoji, onclick: () => {
+      draft.emoji = emoji;
+      drawProfilePreview();
+    } })));
+  drawProfilePreview();
+  $('profile-dialog').showModal();
+  $('profile-name-field').focus();
 }
 
-function volumeSlider(label, onChange) {
-  const slider = element('input');
-  slider.type = 'range';
-  slider.min = 0;
-  slider.max = 1;
-  slider.step = 0.05;
-  slider.value = 1;
-  slider.title = label;
-  slider.setAttribute('aria-label', label);
-  slider.addEventListener('input', () => onChange(Number(slider.value)));
-  return slider;
-}
+$('profile-name-field').addEventListener('input', () => {
+  draft.name = $('profile-name-field').value.trim().slice(0, 24);
+  drawProfilePreview();
+});
+$('profile-cancel').addEventListener('click', () => $('profile-dialog').close());
+$('profile-dialog').addEventListener('cancel', (event) => {
+  if (!profile) event.preventDefault();
+});
+$('profile-form').addEventListener('submit', (event) => {
+  event.preventDefault();
+  draft.name = $('profile-name-field').value.trim().slice(0, 24);
+  if (!draft.name) return;
+  profile = draft;
+  saveProfile(profile);
+  $('profile-dialog').close();
+  renderProfileCard();
+  if (session) {
+    session.profile = profile;
+    toast('Perfil salvo. Os outros veem a mudança na próxima vez que você entrar numa sala.', 'ok');
+  }
+});
+$('edit-profile').addEventListener('click', () => openProfileDialog());
+$('settings-profile').addEventListener('click', () => {
+  $('settings-dialog').close();
+  openProfileDialog();
+});
 
-function stopTracks(stream) {
-  stream?.getTracks().forEach((track) => track.stop());
+// ---------- Configurações ----------
+
+$('open-settings').addEventListener('click', () => {
+  const settings = loadSettings();
+  $('set-sounds').checked = settings.sounds;
+  $('set-volume').value = settings.volume;
+  $('set-quality').value = settings.quality;
+  $('set-share-audio').checked = settings.shareAudio;
+  $('set-cancel-echo').checked = settings.cancelEcho;
+  $('set-hide-notice').checked = settings.hideNotice;
+  listDevices();
+  $('settings-dialog').showModal();
+});
+
+for (const [id, key, read] of [
+  ['set-sounds', 'sounds', (node) => node.checked],
+  ['set-volume', 'volume', (node) => Number(node.value)],
+  ['set-quality', 'quality', (node) => node.value],
+  ['set-share-audio', 'shareAudio', (node) => node.checked],
+  ['set-cancel-echo', 'cancelEcho', (node) => node.checked],
+  ['set-hide-notice', 'hideNotice', (node) => node.checked],
+]) {
+  $(id).addEventListener('change', () => saveSettings({ [key]: read($(id)) }));
 }
+$('test-sound').addEventListener('click', () => playSound('join'));
+$('forget-friends').addEventListener('click', () => {
+  forgetFriends();
+  renderFriends();
+  toast('Amigos recentes esquecidos.', 'ok');
+});
+
+// ---------- Início ----------
+
+profile = loadProfile();
+renderProfileCard();
+renderFriends();
+renderHubs();
+setTab(localStorage.getItem('tab') || 'join');
+$('accept').checked = localStorage.getItem('accepted') === TERMS;
+$('join-code').value = localStorage.getItem('address') || '';
+if (!profile) openProfileDialog(true);
