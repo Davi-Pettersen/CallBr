@@ -38,7 +38,10 @@
   <main id="lobby" class="lobby">
     <header class="brand">
       <span class="brand-mark"><svg class="icon"><use href="#i-logo"/></svg></span>
-      <span class="brand-name">CallBr</span>
+      <div class="brand-text">
+        <span class="brand-name">CallBr</span>
+        <span class="tagline">Voz, chat e tela com os amigos. Sem conta, sem nuvem.</span>
+      </div>
     </header>
 
     <div class="lobby-grid">
@@ -127,15 +130,20 @@
           </form>
         </div>
 
-        <label class="check terms">
-          <input type="checkbox" id="accept">
-          <span>Li e aceito as <button type="button" class="link" data-page="regras">regras</button>
-            e a <button type="button" class="link" data-page="privacidade">política de privacidade</button></span>
-        </label>
-        <label class="check option">
-          <input type="checkbox" id="allow-lan">
-          <span>Nas salas que eu criar, aceitar também quem digitar o meu IP (rede local ou VPN). Desligado é mais seguro: só entra quem tem o convite.</span>
-        </label>
+        <div class="footer-options">
+          <label class="check terms">
+            <input type="checkbox" id="accept">
+            <span>Li e aceito as <button type="button" class="link" data-page="regras">regras</button>
+              e a <button type="button" class="link" data-page="privacidade">política de privacidade</button></span>
+          </label>
+          <details class="advanced">
+            <summary>Opções avançadas</summary>
+            <label class="check option">
+              <input type="checkbox" id="allow-lan">
+              <span>Nas salas que eu criar, aceitar também quem digitar o meu IP (rede local ou VPN). Desligado é mais seguro: só entra quem tem o convite.</span>
+            </label>
+          </details>
+        </div>
         <p id="lobby-error" role="alert"></p>
       </section>
     </div>

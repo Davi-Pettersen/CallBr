@@ -140,6 +140,10 @@ ficam em um repositório próprio; o texto delas também está em `loja/site`.
 | Microfone: escolha, reconexão e aparelhos | `ui/devices.js` |
 | Interface, voz e tela | `ui/app.js`, `ui/index.html`, `ui/style.css` |
 
+O visual segue o tema **Midnight Galaxy** (roxo profundo `#2b1e3e`, azul cósmico `#4a4e8f`,
+lavanda `#a490c2` e prata `#e6e6fa`), definido como variáveis no começo de `ui/style.css`:
+para trocar o tema, basta mudar esses valores.
+
 A interface roda no WebView2 (motor do Edge, já instalado no Windows), que cuida da
 captura, do cancelamento de eco e da compressão do vídeo. Para cada PC descobrir o próprio
 endereço, o app consulta servidores STUN públicos do Google e da Cloudflare. Para os
