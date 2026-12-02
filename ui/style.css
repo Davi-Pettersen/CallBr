@@ -240,6 +240,9 @@ button.link { padding: 0; color: var(--accent); text-decoration: underline; text
 .rooms li.solo > .room-row { display: none; }
 .room-item { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
 .room-item > ul { grid-column: 1 / -1; }
+/* Apagar sala só aparece quando a pessoa aponta para a sala (ou navega nela pelo teclado). */
+.room-item > .icon-btn.danger { opacity: 0; transition: opacity .12s, background .12s, color .12s; }
+.room-item:hover > .icon-btn.danger, .room-item:focus-within > .icon-btn.danger { opacity: 1; }
 .members { display: grid; gap: 2px; padding: 2px 0 6px 18px; }
 .rooms li.solo .members { padding-left: 4px; }
 .members li { display: flex; align-items: center; gap: 8px; min-height: 28px; padding: 0 8px; border-radius: 7px; min-width: 0; }
@@ -266,7 +269,7 @@ button.link { padding: 0; color: var(--accent); text-decoration: underline; text
 .voices { display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; align-content: center; flex: 1; min-height: 0; overflow: auto; }
 .voice {
   flex: 0 1 210px; min-width: 150px;
-  display: grid; justify-items: center; align-content: center; gap: 10px; padding: 22px 12px 16px; position: relative;
+  display: grid; justify-items: center; align-content: center; gap: 10px; padding: 28px 12px 34px; position: relative;
   background: linear-gradient(180deg, color-mix(in srgb, var(--surface-2) 70%, var(--surface)), var(--surface));
   border: 1px solid var(--line); border-radius: var(--r-lg); box-shadow: 0 10px 28px rgb(8 4 16 / 30%);
   transition: border-color .15s, box-shadow .15s;
@@ -277,8 +280,10 @@ button.link { padding: 0; color: var(--accent); text-decoration: underline; text
 .voice .who { display: flex; align-items: center; gap: 6px; max-width: 100%; font-weight: 600; }
 .voice .who span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .voice .who .icon { width: 15px; height: 15px; color: var(--danger); }
-.voice .state { font-size: 12px; color: var(--faint); min-height: 1.2em; }
-.voice input[type="range"] { width: 70%; opacity: 0; transition: opacity .12s; }
+.voice .state { font-size: 12px; color: var(--faint); }
+.voice .state:empty { display: none; }
+/* O volume fica numa faixa própria no pé do quadro, para não empurrar o resto do conteúdo. */
+.voice input[type="range"] { position: absolute; left: 15%; bottom: 12px; width: 70%; opacity: 0; transition: opacity .12s; }
 .voice:hover input[type="range"], .voice:focus-within input[type="range"] { opacity: 1; }
 .voices.compact { flex: none; justify-content: flex-start; overflow: visible; }
 .voices.compact .voice { flex: 0 1 190px; grid-template-columns: auto minmax(0, 1fr); justify-items: start; gap: 4px 10px; padding: 8px 12px; border-radius: var(--r); }
