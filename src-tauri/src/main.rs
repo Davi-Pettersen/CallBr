@@ -1,6 +1,7 @@
 // Sem janela de terminal na versão final.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod history;
 mod notice;
 mod secret;
 mod server;
@@ -56,7 +57,7 @@ async fn start_server(
     let listener = TcpListener::bind((bind, port))
         .await
         .map_err(|error| format!("Não consegui abrir a porta {port}: {error}"))?;
-    let config = server::Config { admin_token, name, fixed, rooms, history_file, image: image.unwrap_or_default() };
+    let config = server::Config { admin_token, name, fixed, rooms, history_base: history_file, image: image.unwrap_or_default() };
     *task = Some(async_runtime::spawn(server::run(listener, password, config)));
 
     Ok(if lan { addresses() } else { Vec::new() })
@@ -70,27 +71,32 @@ fn history_path(app: &AppHandle, key: &str) -> Result<PathBuf, String> {
     }
     let folder = app.path().app_data_dir().map_err(|error| error.to_string())?.join("chat");
     std::fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
-    Ok(folder.join(format!("{key}.json")))
+    // Sem extensão: o módulo do histórico acrescenta as dele (.recent, .old).
+    Ok(folder.join(key))
 }
 
 /// Apaga o chat guardado de um servidor (quando ele é removido da lista).
 #[tauri::command]
 fn forget_history(app: AppHandle, key: String) -> Result<(), String> {
-    let file = history_path(&app, &key)?;
-    match std::fs::remove_file(file) {
-        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.to_string()),
-        _ => Ok(()),
-    }
+    history::Archive::forget(&history_path(&app, &key)?);
+    Ok(())
 }
 
 /// Cifra um texto com o Windows (só este usuário, neste PC, consegue abrir).
 #[tauri::command]
 fn protect_secret(text: String) -> Result<Vec<u8>, String> {
+    // Pelo app só passam senhas: pequenas.
+    if text.len() > 4096 {
+        return Err("Segredo grande demais.".into());
+    }
     secret::protect(text.as_bytes())
 }
 
 #[tauri::command]
 fn unprotect_secret(data: Vec<u8>) -> Result<String, String> {
+    if data.len() > 16 * 1024 {
+        return Err("Segredo inválido.".into());
+    }
     let plain = secret::unprotect(&data)?;
     String::from_utf8(plain).map_err(|_| "Segredo inválido.".to_string())
 }

@@ -9,6 +9,7 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
+use crate::history::Archive;
 use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -32,8 +33,14 @@ const MAX_PEERS: usize = 8; // por sala
 const MAX_CONNECTIONS: usize = 32;
 const MAX_ROOMS: usize = 20;
 const MAX_REQUESTS: usize = 10;
+// Chat: as últimas HISTORY mensagens de cada sala ficam à mão; quando passam de
+// HISTORY + ROTATE, as ROTATE mais velhas vão para o arquivo compactado (até OLD_MAX
+// mensagens ou OLD_BYTES de texto por sala) e só voltam a pedido, OLDER_PAGE por vez.
 const HISTORY: usize = 300;
-const MAX_HISTORY_FILE: u64 = 8 * 1024 * 1024;
+const ROTATE: usize = 100;
+const OLD_MAX: usize = 3000;
+const OLD_BYTES: usize = 2 * 1024 * 1024;
+const OLDER_PAGE: usize = 50;
 const MAX_IMAGE: usize = 30_000; // caracteres de uma imagem de perfil ou de servidor
 const MAX_NAME: usize = 24;
 const MAX_ROOM_NAME: usize = 32;
@@ -70,7 +77,7 @@ pub struct Config {
     pub rooms: Vec<String>,
     /// Onde guardar o chat das salas (só servidores de salas fixas), para voltar quando o
     /// servidor for aberto de novo. Fica no computador de quem criou o servidor.
-    pub history_file: Option<PathBuf>,
+    pub history_base: Option<PathBuf>,
     /// Imagem do servidor ou da sala (opcional), mostrada a quem entra.
     pub image: String,
 }
@@ -98,6 +105,8 @@ enum Incoming {
     Approve { request: u64 },
     Reject { request: u64 },
     DeleteRoom { room: u64 },
+    /// Pede as mensagens guardadas antes da de número `before`.
+    Older { room: u64, before: u64 },
 }
 
 struct Peer {
@@ -113,7 +122,12 @@ struct Peer {
 struct Room {
     id: u64,
     name: String,
+    /// As mensagens mais novas (as que chegam a quem entra na sala).
     history: VecDeque<Value>,
+    /// As mais antigas, da mais velha para a mais nova; só saem a pedido.
+    old: Vec<Value>,
+    /// Número da última mensagem da sala (cada mensagem leva o seu, sem repetir).
+    last_seq: u64,
 }
 
 struct Request {
@@ -132,42 +146,97 @@ struct Hub {
     peers: HashMap<u64, Peer>,
     rooms: Vec<Room>,
     requests: Vec<Request>,
-    history_file: Option<PathBuf>,
-    /// Número do último pedido de gravação e do último que chegou ao disco.
-    save_seq: u64,
-    saved: Arc<StdMutex<u64>>,
+    archive: Option<Archive>,
+    /// As mensagens antigas mudaram desde a última gravação delas.
+    old_dirty: bool,
 }
 
-/// Lê o chat guardado: só entra o que tem o formato de uma mensagem, já limpo.
-fn read_history(file: &PathBuf) -> HashMap<String, VecDeque<Value>> {
-    let mut rooms = HashMap::new();
-    let Ok(meta) = std::fs::metadata(file) else { return rooms };
-    if meta.len() > MAX_HISTORY_FILE {
-        return rooms;
+/// Uma mensagem lida do disco: só passa o que tem o formato de uma mensagem, já limpo.
+fn clean_entry(item: &Value, fallback_seq: u64) -> Option<Value> {
+    let (text, at) = (item["text"].as_str()?, item["at"].as_u64()?);
+    let text = clean_text(text);
+    if text.is_empty() {
+        return None;
     }
-    let Ok(text) = std::fs::read_to_string(file) else { return rooms };
-    let Ok(Value::Object(saved)) = serde_json::from_str::<Value>(&text).map(|v| v["rooms"].clone()) else {
-        return rooms;
-    };
-    for (name, list) in saved {
-        let mut entries = VecDeque::new();
-        let items: Vec<&Value> = list.as_array().map(|array| array.iter().collect()).unwrap_or_default();
-        for item in items.iter().skip(items.len().saturating_sub(HISTORY)) {
-            let (Some(text), Some(at)) = (item["text"].as_str(), item["at"].as_u64()) else { continue };
-            let text = clean_text(text);
-            if text.is_empty() {
-                continue;
-            }
-            let author = clean(item["name"].as_str().unwrap_or(""), MAX_NAME);
-            // O número de quem escreveu mudou desde então; o perfil identifica a pessoa.
-            entries.push_back(json!({
-                "type": "chat", "from": 0, "name": if author.is_empty() { "Sem nome" } else { author.as_str() },
-                "profile": clean_profile(&item["profile"]), "text": text, "at": at
-            }));
+    let author = clean(item["name"].as_str().unwrap_or(""), MAX_NAME);
+    // O número de conexão de quem escreveu mudou desde então; o perfil identifica a pessoa.
+    Some(json!({
+        "type": "chat", "seq": item["seq"].as_u64().unwrap_or(fallback_seq), "from": 0,
+        "name": if author.is_empty() { "Sem nome" } else { author.as_str() },
+        "profile": light(&clean_profile(&item["profile"])), "text": text, "at": at
+    }))
+}
+
+/// O chat de uma sala como estava guardado.
+#[derive(Default)]
+struct RoomLog {
+    last_seq: u64,
+    recent: VecDeque<Value>,
+    old: Vec<Value>,
+}
+
+fn entries(list: &Value, keep: usize) -> Vec<Value> {
+    let items: &[Value] = list.as_array().map_or(&[], |array| array.as_slice());
+    let mut out: Vec<Value> = items
+        .iter()
+        .skip(items.len().saturating_sub(keep))
+        .enumerate()
+        .filter_map(|(at, item)| clean_entry(item, at as u64 + 1))
+        .collect();
+    out.sort_by_key(|entry| entry["seq"].as_u64().unwrap_or(0));
+    out
+}
+
+/// Mantém só o que cabe nos limites, descartando as mais velhas.
+fn trim_old(old: &mut Vec<Value>) {
+    let mut bytes = 0usize;
+    let mut keep = 0usize;
+    for entry in old.iter().rev().take(OLD_MAX) {
+        bytes += entry["text"].as_str().map_or(0, str::len);
+        if bytes > OLD_BYTES {
+            break;
         }
-        rooms.insert(name, entries);
+        keep += 1;
     }
-    rooms
+    let extra = old.len() - keep;
+    old.drain(..extra);
+}
+
+/// Lê o chat guardado deste servidor, por sala.
+fn load_logs(archive: &Archive) -> (HashMap<String, RoomLog>, bool) {
+    let mut logs: HashMap<String, RoomLog> = HashMap::new();
+    let mut migrated = false;
+    if let Some(saved) = archive.read_recent() {
+        for (name, room) in saved["rooms"].as_object().into_iter().flatten() {
+            let recent = entries(&room["messages"], HISTORY + ROTATE);
+            let last = recent.iter().filter_map(|entry| entry["seq"].as_u64()).max().unwrap_or(0);
+            let log = logs.entry(name.clone()).or_default();
+            log.last_seq = room["last"].as_u64().unwrap_or(0).max(last);
+            log.recent = recent.into();
+        }
+    } else if let Some(saved) = archive.read_legacy() {
+        // Formato antigo: só as mensagens recentes, em texto puro.
+        migrated = true;
+        for (name, list) in saved["rooms"].as_object().into_iter().flatten() {
+            let recent = entries(list, HISTORY);
+            let log = logs.entry(name.clone()).or_default();
+            log.last_seq = recent.iter().filter_map(|entry| entry["seq"].as_u64()).max().unwrap_or(0);
+            log.recent = recent.into();
+        }
+    }
+    if let Some(saved) = archive.read_old() {
+        for (name, list) in saved["rooms"].as_object().into_iter().flatten() {
+            let Some(log) = logs.get_mut(name) else { continue };
+            // Uma gravação interrompida pode deixar mensagens nos dois lados: vale a recente.
+            let first_recent = log.recent.front().and_then(|entry| entry["seq"].as_u64()).unwrap_or(u64::MAX);
+            let mut old = entries(list, OLD_MAX);
+            old.retain(|entry| entry["seq"].as_u64().unwrap_or(0) < first_recent);
+            trim_old(&mut old);
+            log.last_seq = log.last_seq.max(old.iter().filter_map(|entry| entry["seq"].as_u64()).max().unwrap_or(0));
+            log.old = old;
+        }
+    }
+    (logs, migrated)
 }
 
 /// Caracteres invisíveis ou que viram o sentido do texto (usados para se passar por outra pessoa).
@@ -303,9 +372,8 @@ impl Hub {
             peers: HashMap::new(),
             rooms: Vec::new(),
             requests: Vec::new(),
-            history_file: if config.fixed { config.history_file.clone() } else { None },
-            save_seq: 0,
-            saved: Arc::new(StdMutex::new(0)),
+            archive: if config.fixed { config.history_base.as_deref().map(Archive::new) } else { None },
+            old_dirty: false,
         };
         for name in config.rooms.iter().take(MAX_ROOMS) {
             hub.add_room(name);
@@ -314,39 +382,45 @@ impl Hub {
             let name = if hub.name.is_empty() { "Sala".to_string() } else { hub.name.clone() };
             hub.add_room(&name);
         }
-        if let Some(file) = &hub.history_file {
-            let mut saved = read_history(file);
+        let mut migrated = false;
+        if let Some(archive) = &hub.archive {
+            let (mut logs, from_legacy) = load_logs(archive);
+            migrated = from_legacy;
             for room in &mut hub.rooms {
-                if let Some(history) = saved.remove(&room.name) {
-                    room.history = history;
+                if let Some(log) = logs.remove(&room.name) {
+                    room.last_seq = log.last_seq;
+                    room.history = log.recent;
+                    room.old = log.old;
                 }
             }
+        }
+        if migrated {
+            // Passa o chat do formato antigo (texto puro) para o novo (cifrado).
+            hub.old_dirty = true;
+            hub.save();
         }
         hub
     }
 
-    /// Grava o chat das salas no disco, sem travar o servidor. Pedidos antigos que
-    /// chegarem atrasados não sobrescrevem os mais novos.
+    /// Grava o chat das salas no disco (cifrado), sem travar o servidor. As mensagens
+    /// antigas só são regravadas quando mudam.
     fn save(&mut self) {
-        let Some(file) = self.history_file.clone() else { return };
-        let rooms: serde_json::Map<String, Value> = self
+        let Some(archive) = self.archive.as_mut() else { return };
+        let recent: serde_json::Map<String, Value> = self
             .rooms
             .iter()
-            .map(|room| (room.name.clone(), Value::Array(room.history.iter().cloned().collect())))
+            .map(|room| {
+                let messages = Value::Array(room.history.iter().cloned().collect());
+                (room.name.clone(), json!({ "last": room.last_seq, "messages": messages }))
+            })
             .collect();
-        let text = json!({ "rooms": rooms }).to_string();
-        self.save_seq += 1;
-        let (seq, saved) = (self.save_seq, self.saved.clone());
-        tokio::task::spawn_blocking(move || {
-            let mut last = locked(&saved);
-            if seq <= *last {
-                return;
-            }
-            let temp = file.with_extension("tmp");
-            if std::fs::write(&temp, text).is_ok() && std::fs::rename(&temp, &file).is_ok() {
-                *last = seq;
-            }
+        let old = self.old_dirty.then(|| {
+            let rooms: serde_json::Map<String, Value> =
+                self.rooms.iter().map(|room| (room.name.clone(), Value::Array(room.old.clone()))).collect();
+            json!({ "rooms": rooms }).to_string()
         });
+        self.old_dirty = false;
+        archive.write(json!({ "rooms": recent }).to_string(), old);
     }
 
     fn add_room(&mut self, name: &str) -> Option<u64> {
@@ -359,6 +433,8 @@ impl Hub {
             id: self.next_room,
             name,
             history: VecDeque::new(),
+            old: Vec::new(),
+            last_seq: 0,
         });
         Some(self.next_room)
     }
@@ -508,10 +584,18 @@ impl Hub {
         }
         self.leave_room(id);
         let (others, history) = self.place(id, room);
-        let name = self.rooms.iter().find(|r| r.id == room).map(|r| r.name.clone()).unwrap_or_default();
+        let (name, older) = self
+            .rooms
+            .iter()
+            .find(|r| r.id == room)
+            .map(|r| (r.name.clone(), !r.old.is_empty()))
+            .unwrap_or_default();
         self.send(
             id,
-            &json!({ "type": "entered", "room": room, "name": name, "peers": others, "history": history }),
+            &json!({
+                "type": "entered", "room": room, "name": name, "peers": others, "history": history,
+                "older": older
+            }),
         );
         self.broadcast_rooms();
     }
@@ -550,18 +634,34 @@ impl Hub {
                 if text.is_empty() {
                     return;
                 }
+                let (name, profile) = (peer.name.clone(), light(&peer.profile));
+                let Some(state) = self.rooms.iter_mut().find(|r| r.id == room) else { return };
+                state.last_seq += 1;
                 let entry = json!({
-                    "type": "chat", "from": from, "name": peer.name, "profile": light(&peer.profile),
+                    "type": "chat", "seq": state.last_seq, "from": from, "name": name, "profile": profile,
                     "text": text, "at": now_ms()
                 });
-                if let Some(room_state) = self.rooms.iter_mut().find(|r| r.id == room) {
-                    room_state.history.push_back(entry.clone());
-                    if room_state.history.len() > HISTORY {
-                        room_state.history.pop_front();
-                    }
+                state.history.push_back(entry.clone());
+                // Quando junta mensagem demais, as mais velhas vão para o arquivo compactado.
+                if state.history.len() > HISTORY + ROTATE {
+                    let moved: Vec<Value> = state.history.drain(..ROTATE).collect();
+                    state.old.extend(moved);
+                    trim_old(&mut state.old);
+                    self.old_dirty = true;
                 }
                 self.send_room(room, None, &entry);
                 self.save();
+            }
+            Incoming::Older { room, before } => {
+                // Só quem está na sala lê as mensagens antigas dela.
+                if self.peers.get(&from).and_then(|peer| peer.room) != Some(room) {
+                    return;
+                }
+                let Some(state) = self.rooms.iter().find(|r| r.id == room) else { return };
+                let end = state.old.partition_point(|entry| entry["seq"].as_u64().unwrap_or(0) < before);
+                let start = end.saturating_sub(OLDER_PAGE);
+                let page = state.old[start..end].to_vec();
+                self.send(from, &json!({ "type": "older", "room": room, "messages": page, "more": start > 0 }));
             }
             Incoming::Signal { to, data } => {
                 let same_room = match (self.peers.get(&from), self.peers.get(&to)) {
@@ -613,6 +713,7 @@ impl Hub {
                 }
                 let Some(at) = self.rooms.iter().position(|r| r.id == room) else { return };
                 self.rooms.remove(at);
+                self.old_dirty = true;
                 self.save();
                 for peer in self.peers.values_mut() {
                     if peer.room == Some(room) {
@@ -823,7 +924,7 @@ mod tests {
             name: "Resenha".into(),
             fixed,
             rooms: rooms.iter().map(|room| room.to_string()).collect(),
-            history_file: None,
+            history_base: None,
             image: String::new(),
         };
         tokio::spawn(run(listener, "segredo".into(), config));
@@ -1086,54 +1187,139 @@ mod tests {
         expect(&mut other, "welcome").await;
     }
 
-    #[tokio::test]
-    async fn chat_guardado_volta_quando_o_servidor_reabre() {
-        let file = std::env::temp_dir().join(format!("callbr-teste-{}.json", now_ms()));
-        let open = |file: PathBuf| async move {
-            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-            let url = format!("ws://{}", listener.local_addr().unwrap());
-            let config = Config {
-                admin_token: "t".repeat(16),
-                name: "Hub".into(),
-                fixed: true,
-                rooms: vec!["Geral".into()],
-                history_file: Some(file),
-                image: String::new(),
-            };
-            (tokio::spawn(run(listener, "segredo".into(), config)), url)
+    /// Abre um servidor de salas fixas que guarda o chat em `base`.
+    async fn open_stored(base: &std::path::Path) -> (tokio::task::JoinHandle<()>, String) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}", listener.local_addr().unwrap());
+        let config = Config {
+            admin_token: "t".repeat(16),
+            name: "Hub".into(),
+            fixed: true,
+            rooms: vec!["Geral".into()],
+            history_base: Some(base.to_path_buf()),
+            image: String::new(),
         };
-        let enter_first_room = |url: String| async move {
-            let mut ana = join(&url, "Ana").await;
-            let room = expect(&mut ana, "welcome").await["rooms"][0]["id"].clone();
-            send(&mut ana, json!({ "type": "enter", "room": room })).await;
-            let entered = expect(&mut ana, "entered").await;
-            (ana, entered)
-        };
+        (tokio::spawn(run(listener, "segredo".into(), config)), url)
+    }
 
-        let (task, url) = open(file.clone()).await;
-        let (mut ana, entered) = enter_first_room(url).await;
+    async fn enter_first_room(url: &str) -> (Client, Value, Value) {
+        let mut ana = join(url, "Ana").await;
+        let room = expect(&mut ana, "welcome").await["rooms"][0]["id"].clone();
+        send(&mut ana, json!({ "type": "enter", "room": room })).await;
+        let entered = expect(&mut ana, "entered").await;
+        (ana, room, entered)
+    }
+
+    fn stored(base: &std::path::Path, extension: &str) -> PathBuf {
+        PathBuf::from(format!("{}.{extension}", base.display()))
+    }
+
+    fn clean_up(base: &std::path::Path) {
+        Archive::forget(base);
+    }
+
+    #[tokio::test]
+    async fn chat_guardado_cifrado_volta_quando_o_servidor_reabre() {
+        let base = std::env::temp_dir().join(format!("callbr-teste-{}", now_ms()));
+        let (task, url) = open_stored(&base).await;
+        let (mut ana, _, entered) = enter_first_room(&url).await;
         assert_eq!(entered["history"].as_array().unwrap().len(), 0);
-        send(&mut ana, json!({ "type": "chat", "text": "guardada" })).await;
+        assert_eq!(entered["older"], false);
+        send(&mut ana, json!({ "type": "chat", "text": "mensagem secreta guardada" })).await;
         expect(&mut ana, "chat").await;
-        time::sleep(Duration::from_millis(600)).await;
+        time::sleep(Duration::from_millis(800)).await;
         task.abort();
         let _ = task.await;
 
-        let (task, url) = open(file.clone()).await;
-        let (_ana, entered) = enter_first_room(url).await;
-        assert_eq!(entered["history"][0]["text"], "guardada");
+        // No disco não há texto legível: está cifrado pelo Windows.
+        let bytes = std::fs::read(stored(&base, "recent")).expect("arquivo do chat");
+        assert!(bytes.starts_with(b"CBR1"));
+        assert!(!bytes.windows(6).any(|part| part == b"secret"), "o texto não pode aparecer no arquivo");
+
+        let (task, url) = open_stored(&base).await;
+        let (_ana, _, entered) = enter_first_room(&url).await;
+        assert_eq!(entered["history"][0]["text"], "mensagem secreta guardada");
         assert_eq!(entered["history"][0]["name"], "Ana");
         assert_eq!(entered["history"][0]["from"], 0);
+        assert_eq!(entered["history"][0]["seq"], 1);
         task.abort();
         let _ = task.await;
 
-        // Um arquivo estragado não derruba o servidor: o chat só começa vazio.
-        std::fs::write(&file, "{ isto nao e json").unwrap();
-        let (task, url) = open(file.clone()).await;
-        let (_ana, entered) = enter_first_room(url).await;
+        // Um arquivo estragado ou de outro formato não derruba o servidor: o chat só começa vazio.
+        std::fs::write(stored(&base, "recent"), b"CBR1isto nao foi cifrado pelo windows").unwrap();
+        let (task, url) = open_stored(&base).await;
+        let (_ana, _, entered) = enter_first_room(&url).await;
         assert_eq!(entered["history"].as_array().unwrap().len(), 0);
         task.abort();
-        let _ = std::fs::remove_file(&file);
+        clean_up(&base);
+    }
+
+    #[tokio::test]
+    async fn chat_em_texto_puro_de_versao_anterior_e_cifrado_ao_abrir() {
+        let base = std::env::temp_dir().join(format!("callbr-teste-legado-{}", now_ms()));
+        let legacy = json!({ "rooms": { "Geral": [
+            { "type": "chat", "from": 7, "name": "Bia", "text": "de antes", "at": 1000, "profile": { "id": "b" } }
+        ] } });
+        std::fs::write(stored(&base, "json"), legacy.to_string()).unwrap();
+
+        let (task, url) = open_stored(&base).await;
+        let (_ana, _, entered) = enter_first_room(&url).await;
+        assert_eq!(entered["history"][0]["text"], "de antes");
+        time::sleep(Duration::from_millis(800)).await;
+        assert!(stored(&base, "recent").exists(), "o formato novo foi gravado");
+        assert!(!stored(&base, "json").exists(), "o texto puro foi apagado");
+        task.abort();
+        clean_up(&base);
+    }
+
+    #[tokio::test]
+    async fn mensagens_antigas_vao_para_o_arquivo_compactado_e_voltam_a_pedido() {
+        let base = std::env::temp_dir().join(format!("callbr-teste-antigas-{}", now_ms()));
+        let (task, url) = open_stored(&base).await;
+        let (mut ana, room, _) = enter_first_room(&url).await;
+        let total = HISTORY + ROTATE + 50; // passa do limite uma vez: 100 vão para as antigas
+        for n in 1..=total {
+            send(&mut ana, json!({ "type": "chat", "text": format!("linha numero {n} do chat") })).await;
+            expect(&mut ana, "chat").await;
+        }
+        time::sleep(Duration::from_millis(1500)).await;
+        task.abort();
+        let _ = task.await;
+
+        let old = std::fs::read(stored(&base, "old")).expect("arquivo das antigas");
+        assert!(old.starts_with(b"CBA1"));
+        assert!(!old.windows(5).any(|part| part == b"linha"), "antigas também cifradas");
+
+        let (task, url) = open_stored(&base).await;
+        let (mut ana, room2, entered) = enter_first_room(&url).await;
+        let recent = entered["history"].as_array().unwrap();
+        assert_eq!(recent.len(), total - ROTATE, "só as novas vêm de cara");
+        assert_eq!(entered["older"], true);
+        let first = recent[0]["seq"].as_u64().unwrap();
+        assert_eq!(first, ROTATE as u64 + 1);
+        assert_eq!(recent.last().unwrap()["text"], format!("linha numero {total} do chat"));
+
+        // Pede a primeira página das antigas e depois a segunda (as 100 mais velhas, 50 por vez).
+        send(&mut ana, json!({ "type": "older", "room": room2, "before": first })).await;
+        let page = expect(&mut ana, "older").await;
+        let messages = page["messages"].as_array().unwrap();
+        assert_eq!(messages.len(), OLDER_PAGE);
+        assert_eq!(page["more"], true);
+        assert_eq!(messages.last().unwrap()["seq"], ROTATE as u64);
+        assert_eq!(messages.last().unwrap()["text"], format!("linha numero {ROTATE} do chat"));
+        let middle = messages[0]["seq"].as_u64().unwrap();
+        send(&mut ana, json!({ "type": "older", "room": room2, "before": middle })).await;
+        let page = expect(&mut ana, "older").await;
+        assert_eq!(page["messages"][0]["text"], "linha numero 1 do chat");
+        assert_eq!(page["more"], false);
+
+        // Quem não está na sala não lê as antigas dela.
+        let mut intruso = join(&url, "Intruso").await;
+        expect(&mut intruso, "welcome").await;
+        send(&mut intruso, json!({ "type": "older", "room": room, "before": first })).await;
+        nothing(&mut intruso, "older").await;
+        task.abort();
+        clean_up(&base);
     }
 
     #[test]

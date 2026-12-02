@@ -29,8 +29,9 @@ Os nomes dos menus do Partner Center podem mudar.
 ### O que mudou na 1.2 (texto para "O que há de novo")
 
 - Imagem opcional no perfil e no servidor ou sala (só JPEG ou PNG).
-- O chat das salas fixas fica guardado no computador de quem criou o servidor e volta quando
-  ele é aberto de novo.
+- O chat das salas fixas fica guardado no computador de quem criou o servidor (cifrado pelo
+  Windows e, nas mensagens antigas, compactado) e volta quando ele é aberto de novo, com o
+  botão "Carregar mensagens mais antigas".
 - O aviso do Windows "está compartilhando a tela" volta a ser escondido de verdade.
 
 - Salas fixas: servidor com convite que não muda e várias salas, aprovadas pelo
@@ -80,7 +81,7 @@ roteador.
   vazar a voz dos amigos de volta (sem eco)
 - Chat de texto
 - Perfil com nome, cor, ícone ou imagem (JPEG ou PNG), guardado só no seu computador
-- Chat das salas fixas guardado no computador de quem criou o servidor
+- Chat das salas fixas guardado, cifrado e compactado, no computador de quem criou o servidor
 - Salas fixas: um servidor com convite que não muda e várias salas, aprovadas pelo
   administrador
 - Sons ao entrar na sala e ao receber mensagens

@@ -36,10 +36,17 @@ computador**), para reabrir com um clique. A senha fica cifrada pelo próprio Wi
 seu usuário, neste PC, consegue abri-la. O servidor só fica no ar enquanto o app do
 administrador estiver aberto.
 
-Nas salas fixas, o **chat é guardado** (últimas 300 mensagens por sala) em um arquivo na
-pasta de dados do app, no PC de quem criou o servidor, e volta quando o servidor é aberto
-de novo. Sem nuvem e sem servidor extra. Quem entra recebe esse histórico; a sala rápida
-continua sem guardar nada. Remover o servidor da lista apaga o histórico.
+Nas salas fixas, o **chat é guardado** na pasta de dados do app, no PC de quem criou o
+servidor, e volta quando o servidor é aberto de novo. Sem nuvem e sem servidor extra. Quem
+entra recebe o histórico; a sala rápida não guarda nada. Remover o servidor da lista apaga
+o histórico.
+
+- **Cifrado:** os arquivos do chat são cifrados pelo Windows (DPAPI): só o seu usuário do
+  Windows, neste PC, consegue lê-los. Quem copiar a pasta do app só leva bytes ilegíveis.
+- **Mais antigo, mais compacto:** as cerca de 300 mensagens mais novas de cada sala ficam
+  prontas para abrir na hora; quando passam disso, as mais velhas vão para um arquivo
+  **compactado** (gzip) que ocupa uma fração do espaço (até 3.000 mensagens por sala).
+  Elas só são lidas quando alguém clica em **Carregar mensagens mais antigas**, 50 por vez.
 
 ### Sons
 
@@ -126,6 +133,7 @@ ficam em um repositório próprio; o texto delas também está em `loja/site`.
 | Servidor da sala (salas, administrador, pedidos, perfis, chat, apresentação entre os PCs) | `src-tauri/src/server.rs` |
 | Esconder o aviso de compartilhamento do Windows | `src-tauri/src/notice.rs` |
 | Cifrar a senha lembrada com o Windows (DPAPI) | `src-tauri/src/secret.rs` |
+| Chat guardado (cifrado e compactado) | `src-tauri/src/history.rs`, `src-tauri/src/server.rs` |
 | Convite pela internet (cifragem e servidor de mensagens) | `ui/relay.js` |
 | Perfil, amigos e servidores guardados no computador | `ui/store.js` |
 | Sons, e cancelador de eco do som compartilhado | `ui/audio.js`, `ui/aec.js`, `ui/aec-worker.js` |

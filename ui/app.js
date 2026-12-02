@@ -8,7 +8,7 @@ const QUALITY = {
   '1080p30': { width: 1920, height: 1080, fps: 30, bitrate: 4_000_000 },
   '1080p60': { width: 1920, height: 1080, fps: 60, bitrate: 6_000_000 },
 };
-const MAX_CHAT_LINES = 300;
+const MAX_CHAT_LINES = 1500;
 // Mude o número quando as regras ou a política mudarem, para pedir o aceite de novo.
 const TERMS = '2';
 
@@ -507,6 +507,9 @@ function handle(message) {
     case 'chat':
       addMessage(message);
       break;
+    case 'older':
+      onOlder(message);
+      break;
     case 'notice':
       toast(message.text, 'info');
       break;
@@ -534,7 +537,7 @@ function sendState() {
 
 // ---------- Salas ----------
 
-function onEntered({ room, name, peers, history }) {
+function onEntered({ room, name, peers, history, older }) {
   const current = session;
   clearRoom(current);
   current.room = room;
@@ -544,7 +547,12 @@ function onEntered({ room, name, peers, history }) {
   // Quem já estava na sala é que inicia a conexão comigo.
   peers.forEach(addPerson);
   $('messages').replaceChildren();
+  // O número da mensagem mais velha na tela: dele em diante o servidor entrega as mais antigas.
+  current.oldestSeq = Math.min(Infinity, ...history.map((entry) => entry.seq).filter(Number.isInteger));
+  if (!Number.isFinite(current.oldestSeq)) current.oldestSeq = null;
+  current.loadingOlder = false;
   history.forEach((entry) => addMessage(entry, { silent: true }));
+  setOlderButton(Boolean(older) && current.oldestSeq != null);
   playSound('enter');
   renderAll();
   sendState();
@@ -1133,20 +1141,72 @@ $('leave').addEventListener('click', () => {
   } else leave();
 });
 
-function addMessage({ from, name, profile: senderProfile, text, at }, { silent = false } = {}) {
-  const current = session;
-  const list = $('messages');
-  const last = list.lastElementChild;
+// Monta uma mensagem do chat. `previous` é a mensagem logo acima (autor e hora), para juntar
+// as seguidas da mesma pessoa.
+function messageNode({ from, name, profile: senderProfile, text, at }, previous) {
   // Mensagens guardadas de antes vêm sem número de conexão; quem escreveu é o perfil.
   const author = senderProfile?.id ? String(senderProfile.id) : String(from);
-  const continued = last?.dataset.from === author && at - Number(last.dataset.at) < 120_000;
-  const mine = from === current.id || (Boolean(senderProfile?.id) && senderProfile.id === current.profile.id);
-  const time = new Date(at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
-  appendToChat(h('li', { class: `msg${mine ? ' mine' : ''}${continued ? ' cont' : ''}`, dataset: { from: author, at } },
+  const continued = previous?.author === author && at - previous.at < 120_000;
+  const mine = from === session.id || (Boolean(senderProfile?.id) && senderProfile.id === session.profile.id);
+  const date = new Date(at);
+  const time = Number.isNaN(date.getTime()) ? '' : date.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+  const node = h('li', { class: `msg${mine ? ' mine' : ''}${continued ? ' cont' : ''}`, dataset: { from: author, at } },
     avatar(senderProfile, name, 32),
     h('div', {}, h('div', { class: 'head' }, h('strong', { text: String(name).slice(0, 24) }), h('time', { text: time })),
-      h('div', { class: 'text', text: String(text).slice(0, 2000) }))));
+      h('div', { class: 'text', text: String(text).slice(0, 2000) })));
+  return { node, author, mine };
+}
+
+function addMessage(entry, { silent = false } = {}) {
+  const last = $('messages').lastElementChild;
+  const previous = last?.classList.contains('msg') ? { author: last.dataset.from, at: Number(last.dataset.at) } : null;
+  const { node, mine } = messageNode(entry, previous);
+  appendToChat(node);
   if (!silent && !mine) playSound('message');
+}
+
+// "Carregar mensagens mais antigas": só aparece quando o servidor guardou mais do que mostrou.
+function setOlderButton(show) {
+  const list = $('messages');
+  list.querySelector('.older')?.remove();
+  if (!show) return;
+  const button = h('button', { type: 'button', class: 'link', text: 'Carregar mensagens mais antigas' });
+  button.addEventListener('click', () => {
+    const current = session;
+    if (!current || current.loadingOlder || current.oldestSeq == null || current.room == null) return;
+    current.loadingOlder = true;
+    send({ type: 'older', room: current.room, before: current.oldestSeq });
+    setTimeout(() => (current.loadingOlder = false), 8000);
+  });
+  list.prepend(h('li', { class: 'older' }, button));
+}
+
+function onOlder({ room, messages, more }) {
+  const current = session;
+  if (!current || room !== current.room || !Array.isArray(messages)) return;
+  current.loadingOlder = false;
+  const list = $('messages');
+  const firstShown = list.querySelector('.msg');
+  const heightBefore = list.scrollHeight - list.scrollTop;
+  const fragment = document.createDocumentFragment();
+  let previous = null;
+  for (const entry of messages) {
+    if (!entry || typeof entry !== 'object' || typeof entry.text !== 'string') continue;
+    const built = messageNode(entry, previous);
+    fragment.append(built.node);
+    previous = { author: built.author, at: entry.at };
+    if (Number.isInteger(entry.seq)) current.oldestSeq = Math.min(current.oldestSeq ?? Infinity, entry.seq);
+  }
+  // A primeira mensagem que já estava na tela pode passar a ser continuação da última das antigas.
+  if (firstShown && previous) {
+    const joined = previous.author === firstShown.dataset.from && Number(firstShown.dataset.at) - previous.at < 120_000;
+    firstShown.classList.toggle('cont', joined);
+  }
+  const button = list.querySelector('.older');
+  if (button) button.after(fragment);
+  else list.prepend(fragment);
+  list.scrollTop = list.scrollHeight - heightBefore; // a tela não pula
+  setOlderButton(Boolean(more) && current.oldestSeq != null);
 }
 
 function addNote(text) {
@@ -1157,7 +1217,8 @@ function appendToChat(item) {
   const list = $('messages');
   const atBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 60;
   list.append(item);
-  if (list.childElementCount > MAX_CHAT_LINES) list.firstElementChild.remove();
+  // Passou do limite: some a mais velha da tela (o botão "mais antigas" fica).
+  if (list.childElementCount > MAX_CHAT_LINES) list.querySelector('.msg, .note')?.remove();
   if (atBottom) list.scrollTop = list.scrollHeight;
 }
 

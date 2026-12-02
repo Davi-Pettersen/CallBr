@@ -9,7 +9,8 @@ use windows_sys::Win32::{
 
 /// Amarra o segredo a este app: outro programa do mesmo usuário não abre por engano.
 const ENTROPY: &[u8] = b"CallBr/senha-de-servidor/1";
-const MAX_SIZE: usize = 4096;
+/// Limite do que se aceita cifrar ou abrir de uma vez (o histórico do chat usa isto também).
+const MAX_SIZE: usize = 64 * 1024 * 1024;
 
 fn blob(bytes: &[u8]) -> CRYPT_INTEGER_BLOB {
     CRYPT_INTEGER_BLOB { cbData: bytes.len() as u32, pbData: bytes.as_ptr() as *mut u8 }
@@ -46,7 +47,7 @@ pub fn protect(plain: &[u8]) -> Result<Vec<u8>, String> {
 }
 
 pub fn unprotect(sealed: &[u8]) -> Result<Vec<u8>, String> {
-    if sealed.is_empty() || sealed.len() > MAX_SIZE * 4 {
+    if sealed.is_empty() || sealed.len() > MAX_SIZE {
         return Err("Segredo inválido.".into());
     }
     let (input, entropy) = (blob(sealed), blob(ENTROPY));

@@ -22,9 +22,11 @@ conta, anúncios nem ferramentas de análise, e o desenvolvedor não tem servido
 
 - **Sala:** funciona no computador de quem a criou. Numa sala rápida, o chat fica só na
   memória (até 300 mensagens) e é apagado quando a sala fecha. Num servidor de **salas
-  fixas**, as últimas 300 mensagens de cada sala ficam gravadas, em texto, na pasta de dados
-  do app **no computador de quem criou o servidor**, para voltarem quando ele for aberto de
-  novo; os participantes que entram recebem esse histórico. Remover o servidor da lista
+  fixas**, o chat fica gravado na pasta de dados do app **no computador de quem criou o
+  servidor**, para voltar quando ele for aberto de novo; os participantes que entram
+  recebem esse histórico. A gravação é **cifrada pelo Windows** (só o usuário do Windows
+  dessa pessoa, naquele computador, consegue ler) e as mensagens mais antigas ficam também
+  compactadas (até 3.000 por sala, carregadas só a pedido). Remover o servidor da lista
   apaga o histórico.
 - **Voz e tela:** vão direto de um participante para o outro, criptografadas. Por causa
   dessa ligação direta, os participantes podem ver o endereço IP uns dos outros. O corte
@@ -54,7 +56,8 @@ Tudo isto fica só na pasta de dados do app, no seu computador, sem nuvem e sem 
 - os amigos que você já encontrou nas salas (nome, cor, ícone e imagem que eles escolheram),
   para mostrar na tela inicial e nas listas;
 - os servidores de salas fixas que você criou ou abriu: nome, código e lista de salas;
-- o chat dos servidores de salas fixas que **você criou** (últimas 300 mensagens por sala);
+- o chat dos servidores de salas fixas que **você criou**, cifrado pelo Windows, com as
+  mensagens mais antigas compactadas;
 - a **senha** de um servidor de salas fixas, **somente** se você marcar "Lembrar a senha
   neste computador". Ela fica **cifrada pelo próprio Windows** (DPAPI): só o seu usuário do
   Windows, neste computador, consegue abri-la; copiar a pasta do app para outro lugar não
