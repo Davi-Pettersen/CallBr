@@ -15,6 +15,8 @@ const DEFAULT_SETTINGS = {
   quality: '1080p30',
   cancelEcho: true,
   hideNotice: true,
+  // Salas criadas aqui só aceitam quem vem pelo convite, a menos que isto esteja ligado.
+  lan: false,
 };
 
 function readStore(key, fallback) {
@@ -78,7 +80,7 @@ function initials(name) {
 }
 
 function hueOf(profile, name) {
-  if (Number.isInteger(profile?.color)) return AVATAR_HUES[profile.color % AVATAR_HUES.length];
+  if (Number.isInteger(profile?.color)) return AVATAR_HUES[((profile.color % AVATAR_HUES.length) + AVATAR_HUES.length) % AVATAR_HUES.length];
   let sum = 0;
   for (const char of String(name)) sum = (sum * 31 + char.charCodeAt(0)) >>> 0;
   return AVATAR_HUES[sum % AVATAR_HUES.length];
@@ -88,9 +90,11 @@ function avatar(profile, name, size = 36) {
   const node = document.createElement('span');
   node.className = 'avatar';
   // Com size nulo, quem decide o tamanho é o CSS (a lista de vozes encolhe quando há tela).
-  if (size) node.style.setProperty('--size', `${size}px`);
+  if (size) node.style.setProperty('--size', `${Number(size)}px`);
   node.style.setProperty('--hue', hueOf(profile, name));
-  node.textContent = profile?.emoji || initials(name);
+  // O perfil dos outros vem pela rede: só entra o que cabe num ícone.
+  const emoji = typeof profile?.emoji === 'string' ? [...profile.emoji].slice(0, 4).join('') : '';
+  node.textContent = emoji || initials(name);
   node.setAttribute('aria-hidden', 'true');
   return node;
 }
@@ -102,12 +106,13 @@ function loadFriends() {
 }
 
 function rememberFriend(id, name, profile) {
-  if (!profile?.id) return;
+  // Quem manda o perfil é outro PC: confere o formato antes de guardar.
+  if (typeof profile?.id !== 'string' || !/^[A-Za-z0-9-]{1,64}$/.test(profile.id)) return;
   const friends = loadFriends();
   friends[profile.id] = {
-    name,
-    color: profile.color,
-    emoji: profile.emoji || '',
+    name: String(name).slice(0, 24),
+    color: Number.isInteger(profile.color) ? profile.color : null,
+    emoji: typeof profile.emoji === 'string' ? [...profile.emoji].slice(0, 4).join('') : '',
     seen: Date.now(),
   };
   const keep = Object.entries(friends)
@@ -137,10 +142,47 @@ function ago(time) {
   return `há ${days} ${days === 1 ? 'dia' : 'dias'}`;
 }
 
+// ---------- Senhas lembradas ----------
+
+// A senha de um servidor só fica guardada cifrada pelo próprio Windows (DPAPI): só este
+// usuário, neste PC, consegue abrir. O que vai para o disco é um texto ilegível.
+
+async function sealSecret(text) {
+  const bytes = await window.__TAURI__.core.invoke('protect_secret', { text });
+  return btoa(String.fromCharCode(...bytes));
+}
+
+async function unsealSecret(sealed) {
+  const data = Array.from(atob(sealed), (char) => char.charCodeAt(0));
+  return window.__TAURI__.core.invoke('unprotect_secret', { data });
+}
+
+// Quem usou uma versão que guardava a senha em texto puro tem ela protegida na primeira abertura.
+async function protectSavedPasswords() {
+  const hubs = loadHubs();
+  let changed = false;
+  for (const hub of hubs) {
+    if (typeof hub.password !== 'string') continue;
+    try {
+      if (hub.password) hub.sealed = await sealSecret(hub.password);
+      delete hub.password;
+      changed = true;
+    } catch (error) {
+      // Sem como proteger, é melhor esquecer a senha do que deixá-la à vista.
+      console.warn(error);
+      delete hub.password;
+      changed = true;
+    }
+  }
+  if (changed) saveHubs(hubs);
+  return changed;
+}
+
 // ---------- Servidores de salas fixas ----------
 
 function loadHubs() {
-  return readStore('hubs', []);
+  const hubs = readStore('hubs', []);
+  return Array.isArray(hubs) ? hubs : [];
 }
 
 function saveHubs(hubs) {

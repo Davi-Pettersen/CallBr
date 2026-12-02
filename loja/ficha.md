@@ -35,6 +35,9 @@ Os nomes dos menus do Partner Center podem mudar.
 - Sons ao entrar na sala e ao receber mensagens.
 - Compartilhar a tela com o som do PC sem eco, e aviso do Windows escondido.
 - O microfone reconecta sozinho quando você o desconecta e pluga de novo.
+- Mais segurança: a sala só aceita o convite (conexão por IP é opcional), a senha lembrada
+  fica cifrada pelo Windows, tentativas de senha errada ficam mais lentas e os dados que
+  chegam de outros PCs são limpos.
 - Visual novo.
 
 ## Campos do envio
@@ -114,4 +117,6 @@ Rules and reporting are linked inside the app ("Regras e denúncia").
 
 CallBr is a classic Win32 desktop application (Rust and Tauri) packaged as MSIX. It needs
 runFullTrust to run as a desktop process, host the room's local WebSocket server (TCP port
-7777) and use the system WebView2 runtime.
+7777, bound to the loopback address only unless the user explicitly enables "accept people
+who type my IP" for LAN or VPN use), protect remembered passwords with the Windows data
+protection API (DPAPI) and use the system WebView2 runtime.

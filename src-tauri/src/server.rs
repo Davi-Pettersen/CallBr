@@ -3,8 +3,9 @@
 
 use std::{
     collections::{HashMap, VecDeque},
-    sync::Arc,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    net::IpAddr,
+    sync::{Arc, Mutex as StdMutex, MutexGuard},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use futures_util::{SinkExt, StreamExt};
@@ -17,8 +18,13 @@ use tokio::{
     time,
 };
 use tokio_tungstenite::{
-    accept_async_with_config,
-    tungstenite::{protocol::WebSocketConfig, Message},
+    accept_hdr_async_with_config,
+    tungstenite::{
+        handshake::server::{ErrorResponse, Request as HandshakeRequest, Response},
+        http::StatusCode,
+        protocol::WebSocketConfig,
+        Message,
+    },
 };
 
 const MAX_PEERS: usize = 8; // por sala
@@ -29,10 +35,26 @@ const HISTORY: usize = 100;
 const MAX_NAME: usize = 24;
 const MAX_ROOM_NAME: usize = 32;
 const MAX_TEXT: usize = 2000;
-const MAX_PROFILE: usize = 2048;
 const MAX_MESSAGE: usize = 128 * 1024;
 const PING_EVERY: Duration = Duration::from_secs(10);
 const IDLE_LIMIT: Duration = Duration::from_secs(35);
+
+// Quem ainda não provou que conhece a senha tem pouco tempo e poucas vagas.
+const ENTRY_LIMIT: Duration = Duration::from_secs(10);
+const MAX_ENTERING: usize = 16;
+const MAX_ENTERING_PER_ADDRESS: usize = 3;
+// Senhas erradas seguidas deixam a resposta cada vez mais lenta (1 s por tentativa, até 10 s).
+const FAIL_WINDOW: Duration = Duration::from_secs(60);
+const MAX_DELAY: usize = 10;
+// Quem manda mensagens demais é desconectado.
+const FLOOD_WINDOW: Duration = Duration::from_secs(10);
+const FLOOD_MESSAGES: usize = 600;
+const FLOOD_BYTES: usize = 4 * 1024 * 1024;
+
+/// O app conversa com o servidor a partir da própria janela. Uma página aberta no
+/// navegador comum também consegue abrir uma conexão para este PC, mas o navegador
+/// avisa de qual site ela vem (cabeçalho Origin); essas a gente recusa.
+const ALLOWED_ORIGINS: [&str; 3] = ["http://tauri.localhost", "https://tauri.localhost", "tauri://localhost"];
 
 /// Como o servidor nasce: quem é o administrador e quais salas existem.
 pub struct Config {
@@ -103,8 +125,99 @@ struct Hub {
     requests: Vec<Request>,
 }
 
+/// Caracteres invisíveis ou que viram o sentido do texto (usados para se passar por outra pessoa).
+fn hidden(c: char) -> bool {
+    c.is_control()
+        || matches!(c, '\u{200B}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}')
+}
+
 fn clean(text: &str, max: usize) -> String {
-    text.trim().chars().filter(|c| !c.is_control()).take(max).collect()
+    text.chars().filter(|c| !hidden(*c)).collect::<String>().trim().chars().take(max).collect()
+}
+
+/// O perfil vem de outro PC: só passa o que o app usa, nos formatos esperados.
+fn clean_profile(profile: &Value) -> Value {
+    let Some(map) = profile.as_object() else {
+        return Value::Null;
+    };
+    let id: String = map
+        .get("id")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
+        .take(64)
+        .collect();
+    let color = map.get("color").and_then(Value::as_u64).filter(|color| *color < 32);
+    let emoji = clean(map.get("emoji").and_then(Value::as_str).unwrap_or(""), 8);
+    json!({ "id": id, "color": color, "emoji": emoji })
+}
+
+/// Compara sem parar no primeiro byte diferente, para o tempo não revelar nada.
+fn same(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    let mut diff = a.len() ^ b.len();
+    for at in 0..a.len().max(b.len()) {
+        diff |= usize::from(a.get(at).copied().unwrap_or(0) ^ b.get(at).copied().unwrap_or(0));
+    }
+    diff == 0
+}
+
+fn locked<T>(mutex: &StdMutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Controle de quem tenta entrar: vagas para quem ainda não se identificou e
+/// espera crescente para senhas erradas.
+#[derive(Default)]
+struct Gate {
+    failures: StdMutex<VecDeque<Instant>>,
+    entering: StdMutex<HashMap<Option<IpAddr>, usize>>,
+}
+
+/// Vaga de quem está entrando; devolvida ao sair do escopo.
+struct Entering {
+    gate: Arc<Gate>,
+    key: Option<IpAddr>,
+}
+
+impl Drop for Entering {
+    fn drop(&mut self) {
+        let mut entering = locked(&self.gate.entering);
+        if let Some(count) = entering.get_mut(&self.key) {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                entering.remove(&self.key);
+            }
+        }
+    }
+}
+
+impl Gate {
+    /// Quem vem deste PC mesmo (os amigos do convite chegam assim) divide uma vaga só no total;
+    /// os outros endereços têm também um limite por endereço.
+    fn enter(self: &Arc<Self>, ip: IpAddr) -> Option<Entering> {
+        let key = if ip.is_loopback() { None } else { Some(ip) };
+        let mut entering = locked(&self.entering);
+        let total: usize = entering.values().sum();
+        let mine = entering.get(&key).copied().unwrap_or(0);
+        if total >= MAX_ENTERING || (key.is_some() && mine >= MAX_ENTERING_PER_ADDRESS) {
+            return None;
+        }
+        entering.insert(key, mine + 1);
+        Some(Entering { gate: self.clone(), key })
+    }
+
+    /// Anota uma tentativa errada e diz quanto esperar antes de responder.
+    fn failed(&self) -> Duration {
+        let now = Instant::now();
+        let mut failures = locked(&self.failures);
+        failures.push_back(now);
+        while failures.front().map_or(false, |at| now.duration_since(*at) > FAIL_WINDOW) || failures.len() > 64 {
+            failures.pop_front();
+        }
+        Duration::from_secs(failures.len().min(MAX_DELAY) as u64)
+    }
 }
 
 impl Hub {
@@ -431,13 +544,16 @@ pub async fn run(listener: TcpListener, password: String, config: Config) {
     let password: Arc<str> = password.into();
     let config = Arc::new(config);
     let hub = Arc::new(Mutex::new(Hub::new(&config)));
+    let gate = Arc::new(Gate::default());
     let mut connections = JoinSet::new();
 
     loop {
         tokio::select! {
             accepted = listener.accept() => match accepted {
-                Ok((stream, _)) if connections.len() < MAX_CONNECTIONS => {
-                    connections.spawn(connection(stream, password.clone(), config.clone(), hub.clone()));
+                Ok((stream, from)) if connections.len() < MAX_CONNECTIONS => {
+                    if let Some(entering) = gate.enter(from.ip()) {
+                        connections.spawn(connection(stream, entering, password.clone(), config.clone(), hub.clone(), gate.clone()));
+                    }
                 }
                 Ok(_) => {}
                 Err(_) => time::sleep(Duration::from_millis(200)).await,
@@ -447,36 +563,63 @@ pub async fn run(listener: TcpListener, password: String, config: Config) {
     }
 }
 
-async fn connection(stream: TcpStream, password: Arc<str>, config: Arc<Config>, hub: Arc<Mutex<Hub>>) {
+/// Recusa o pedido de conexão que vem de uma página de internet (cabeçalho Origin de outro site).
+fn check_origin(request: &HandshakeRequest, response: Response) -> Result<Response, ErrorResponse> {
+    let allowed = match request.headers().get("origin") {
+        None => true, // programas que não são navegador não mandam o cabeçalho
+        Some(origin) => origin.to_str().map_or(false, |origin| ALLOWED_ORIGINS.contains(&origin)),
+    };
+    if allowed {
+        return Ok(response);
+    }
+    let mut denied = ErrorResponse::new(Some("Origem não permitida.".into()));
+    *denied.status_mut() = StatusCode::FORBIDDEN;
+    Err(denied)
+}
+
+async fn connection(
+    stream: TcpStream,
+    entering: Entering,
+    password: Arc<str>,
+    config: Arc<Config>,
+    hub: Arc<Mutex<Hub>>,
+    gate: Arc<Gate>,
+) {
     let socket_config = WebSocketConfig::default()
         .max_message_size(Some(MAX_MESSAGE))
         .max_frame_size(Some(MAX_MESSAGE));
-    let handshake = accept_async_with_config(stream, Some(socket_config));
-    let Ok(Ok(socket)) = time::timeout(IDLE_LIMIT, handshake).await else {
+    let handshake = accept_hdr_async_with_config(stream, check_origin, Some(socket_config));
+    let Ok(Ok(socket)) = time::timeout(ENTRY_LIMIT, handshake).await else {
         return;
     };
     let (mut sink, mut source) = socket.split();
 
     // A primeira mensagem tem que ser a entrada, com a senha.
-    let Ok(Some(Ok(first))) = time::timeout(IDLE_LIMIT, source.next()).await else {
+    let Ok(Some(Ok(first))) = time::timeout(ENTRY_LIMIT, source.next()).await else {
         return;
     };
     let Some(Incoming::Join { name, password: given, profile, v, admin }) = parse(&first) else {
         return;
     };
 
-    if given != *password {
-        // Atraso para atrapalhar quem tenta adivinhar a senha.
-        time::sleep(Duration::from_secs(1)).await;
-        let _ = sink.send(Message::text(error("Senha incorreta.").to_string())).await;
+    // A senha e o código de administrador são conferidos antes de qualquer outra coisa.
+    let wrong_admin = admin.as_deref().map_or(false, |token| {
+        !token.is_empty() && (config.admin_token.is_empty() || !same(token, &config.admin_token))
+    });
+    if !same(&given, &password) || wrong_admin {
+        // Quanto mais tentativas erradas seguidas, mais demora a resposta.
+        time::sleep(gate.failed()).await;
+        let message = if wrong_admin { "Acesso negado." } else { "Senha incorreta." };
+        let _ = sink.send(Message::text(error(message).to_string())).await;
         let _ = sink.close().await;
         return;
     }
+    drop(entering);
 
     let name = clean(&name, MAX_NAME);
     let name = if name.is_empty() { "Sem nome".to_string() } else { name };
-    let profile = if profile.to_string().len() <= MAX_PROFILE { profile } else { Value::Null };
-    let is_admin = admin.as_deref().map_or(false, |token| !token.is_empty() && token == config.admin_token);
+    let profile = clean_profile(&profile);
+    let is_admin = admin.as_deref().map_or(false, |token| !token.is_empty());
 
     let (tx, mut rx) = mpsc::unbounded_channel();
     let id = hub.lock().await.join(name, profile, is_admin, v, tx);
@@ -494,9 +637,20 @@ async fn connection(stream: TcpStream, password: Arc<str>, config: Arc<Config>, 
         }
     };
     let reader = async {
+        let mut window = Instant::now();
+        let (mut count, mut bytes) = (0usize, 0usize);
         // Quem sumir sem se despedir cai quando passar o tempo limite.
         while let Ok(Some(Ok(message))) = time::timeout(IDLE_LIMIT, source.next()).await {
             if message.is_close() {
+                break;
+            }
+            // Quem despeja mensagens sem parar é desconectado, para não travar os outros.
+            if window.elapsed() > FLOOD_WINDOW {
+                (window, count, bytes) = (Instant::now(), 0, 0);
+            }
+            count += 1;
+            bytes += message.len();
+            if count > FLOOD_MESSAGES || bytes > FLOOD_BYTES {
                 break;
             }
             if let Some(incoming) = parse(&message) {
@@ -520,7 +674,7 @@ fn parse(message: &Message) -> Option<Incoming> {
 }
 
 fn clean_text(text: &str) -> String {
-    text.trim().chars().take(MAX_TEXT).collect()
+    clean(text, MAX_TEXT)
 }
 
 fn error(text: &str) -> Value {
@@ -657,11 +811,11 @@ mod tests {
         let mut amigo = join(&url, "Amigo").await;
         assert_eq!(expect(&mut amigo, "welcome").await["admin"], false);
 
-        // Um falso administrador não ganha poderes.
+        // Um falso administrador é barrado, e quem não é administrador não remove salas.
         let mut intruso = join_with(&url, "Intruso", "segredo", Some("palpite"), 2).await;
-        assert_eq!(expect(&mut intruso, "welcome").await["admin"], false);
-        send(&mut intruso, json!({ "type": "delete-room", "room": geral })).await;
-        assert!(expect(&mut intruso, "error").await["message"].as_str().unwrap().contains("administrador"));
+        assert_eq!(expect(&mut intruso, "error").await["message"], "Acesso negado.");
+        send(&mut amigo, json!({ "type": "delete-room", "room": geral })).await;
+        assert!(expect(&mut amigo, "error").await["message"].as_str().unwrap().contains("administrador"));
 
         // Cada um numa sala: o chat e os sinais não atravessam.
         send(&mut dono, json!({ "type": "enter", "room": geral })).await;
@@ -754,5 +908,117 @@ mod tests {
         assert_eq!(welcome["peers"][0]["name"], "Novo");
         assert_eq!(welcome["history"][0]["text"], "antes");
         assert_eq!(expect(&mut novo, "peer-joined").await["name"], "Antigo");
+    }
+
+    async fn connect_from(url: &str, origin: Option<&str>) -> Result<Client, tokio_tungstenite::tungstenite::Error> {
+        use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+        let mut request = url.into_client_request().unwrap();
+        if let Some(origin) = origin {
+            request.headers_mut().insert("Origin", origin.parse().unwrap());
+        }
+        connect_async(request).await.map(|(client, _)| client)
+    }
+
+    #[tokio::test]
+    async fn paginas_de_outros_sites_nao_conectam() {
+        let url = start(false, &[]).await;
+        for origin in [
+            "https://site-malicioso.example",
+            "null",
+            "http://localhost:3000",
+            "http://tauri.localhost.malicioso.example",
+        ] {
+            assert!(connect_from(&url, Some(origin)).await.is_err(), "{origin} não devia conectar");
+        }
+        for origin in [None, Some("http://tauri.localhost"), Some("https://tauri.localhost"), Some("tauri://localhost")] {
+            let mut client = connect_from(&url, origin).await.expect("origem permitida");
+            send(&mut client, json!({ "type": "join", "name": "Ok", "password": "segredo", "v": 2 })).await;
+            expect(&mut client, "welcome").await;
+        }
+    }
+
+    #[tokio::test]
+    async fn senhas_erradas_demoram_cada_vez_mais() {
+        let url = start(false, &[]).await;
+        let started = Instant::now();
+        for n in 1..=3 {
+            let mut client = join_with(&url, "Intruso", &format!("palpite{n}"), None, 2).await;
+            assert_eq!(expect(&mut client, "error").await["message"], "Senha incorreta.");
+        }
+        // 1 s + 2 s + 3 s de espera antes das respostas
+        assert!(started.elapsed() >= Duration::from_secs(6), "esperou só {:?}", started.elapsed());
+    }
+
+    #[tokio::test]
+    async fn quem_despeja_mensagens_e_desconectado() {
+        let url = start(false, &[]).await;
+        let mut spammer = join(&url, "Spam").await;
+        expect(&mut spammer, "welcome").await;
+        let state = r#"{"type":"state","muted":false,"sharing":false}"#;
+        for _ in 0..FLOOD_MESSAGES + 100 {
+            if spammer.send(Message::text(state)).await.is_err() {
+                break;
+            }
+        }
+        let closed = time::timeout(Duration::from_secs(5), async { while let Some(Ok(_)) = spammer.next().await {} }).await;
+        assert!(closed.is_ok(), "devia ter sido desconectado");
+
+        let mut other = join(&url, "Normal").await;
+        expect(&mut other, "welcome").await;
+    }
+
+    #[test]
+    fn texto_sem_caracteres_enganosos() {
+        assert_eq!(clean("  An\u{202E}a\u{200B}  ", 24), "Ana");
+        assert_eq!(clean("a\u{0}b\nc", 24), "abc");
+        assert_eq!(clean("👨\u{200D}👩 oi", 24), "👨\u{200D}👩 oi");
+        assert_eq!(clean("abcdef", 3), "abc");
+    }
+
+    #[test]
+    fn perfil_so_deixa_passar_o_esperado() {
+        let good = clean_profile(&json!({ "id": "a1b2-C3", "color": 3, "emoji": "🎧", "admin": true, "extra": "x" }));
+        assert_eq!(good, json!({ "id": "a1b2-C3", "color": 3, "emoji": "🎧" }));
+        let bad = clean_profile(&json!({ "id": "__proto__\"]", "color": "vermelho", "emoji": "<img src=x onerror=1>" }));
+        assert_eq!(bad["id"], "proto");
+        assert_eq!(bad["color"], Value::Null);
+        assert!(bad["emoji"].as_str().unwrap().chars().count() <= 8);
+        assert_eq!(clean_profile(&json!("texto")), Value::Null);
+        assert_eq!(clean_profile(&json!({ "color": 99 }))["color"], Value::Null);
+    }
+
+    #[test]
+    fn comparacao_de_senha() {
+        assert!(same("segredo", "segredo"));
+        assert!(!same("segredo", "segredO"));
+        assert!(!same("segredo", "segred"));
+        assert!(!same("", "segredo"));
+        assert!(same("", ""));
+    }
+
+    #[test]
+    fn vagas_de_quem_esta_entrando() {
+        let gate = Arc::new(Gate::default());
+        let outsider: IpAddr = "192.168.0.50".parse().unwrap();
+        let held: Vec<_> = (0..MAX_ENTERING_PER_ADDRESS).map(|_| gate.enter(outsider).expect("vaga")).collect();
+        assert!(gate.enter(outsider).is_none(), "um endereço só não pode tomar todas as vagas");
+        assert!(gate.enter("192.168.0.51".parse().unwrap()).is_some(), "outro endereço entra");
+        drop(held);
+        assert!(gate.enter(outsider).is_some(), "as vagas voltam");
+
+        // Os amigos do convite chegam todos deste PC e dividem as vagas gerais.
+        let local: IpAddr = "127.0.0.1".parse().unwrap();
+        let all: Vec<_> = (0..MAX_ENTERING).map(|_| gate.enter(local).expect("vaga")).collect();
+        assert!(gate.enter(local).is_none());
+        assert!(gate.enter(outsider).is_none(), "com tudo ocupado, ninguém mais entra");
+        drop(all);
+        assert!(gate.enter(local).is_some());
+    }
+
+    #[test]
+    fn espera_cresce_com_tentativas_erradas() {
+        let gate = Gate::default();
+        let waits: Vec<u64> = (0..12).map(|_| gate.failed().as_secs()).collect();
+        assert_eq!(waits, vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 10, 10]);
     }
 }

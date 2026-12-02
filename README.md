@@ -30,7 +30,8 @@ os pedidos de sala dos amigos e pode apagar salas. Quem entra vê a lista de sal
 em qual conversar; o chat de cada sala é separado.
 
 O servidor guarda as salas e, se você quiser, a senha (**Lembrar a senha neste
-computador**), para reabrir com um clique. Ele só fica no ar enquanto o app do
+computador**), para reabrir com um clique. A senha fica cifrada pelo próprio Windows: só o
+seu usuário, neste PC, consegue abri-la. O servidor só fica no ar enquanto o app do
 administrador estiver aberto.
 
 ### Sons
@@ -74,12 +75,27 @@ Windows pode mostrar um aviso na primeira vez que abrirem.
 
 ### Na mesma rede ou por VPN
 
-Quem criou a sala encontra o endereço no botão de opções do convite (ao lado do nome da
-sala). Quem entra digita esse
-endereço no lugar do convite. Esse caminho não passa pelo servidor público.
+Por segurança, o servidor da sala **só atende o próprio PC**: ninguém na rede consegue
+conectar nele, e os amigos entram pelo convite. Para aceitar também quem digitar o seu IP,
+quem cria a sala marca, na tela inicial, **aceitar também quem digitar o meu IP** e cria a
+sala. Aí o botão de opções do convite (ao lado do nome da sala) mostra os endereços, e quem
+entra digita um deles no lugar do convite. Esse caminho não passa pelo servidor público.
 
 Também dá para liberar a porta **7777 TCP** no roteador e passar o IP público (não funciona
-com CGNAT). Nesse modo a senha e o chat viajam **sem** criptografia.
+com CGNAT). Nesse modo a senha e o chat viajam **sem** criptografia, então use só em rede
+de confiança ou VPN.
+
+## Segurança
+
+- O servidor da sala só aceita conexões do próprio app (recusa páginas de outros sites
+  abertas no navegador) e, por padrão, só deste PC.
+- Senha errada fica mais lenta a cada tentativa (1 s, 2 s, ... até 10 s), e quem manda
+  mensagens demais é desconectado. Quem ainda não entrou tem poucas vagas e pouco tempo.
+- Nomes, perfis e mensagens que chegam de outros PCs são limpos (caracteres invisíveis ou
+  que viram o texto do avesso são removidos) e nunca são interpretados como HTML.
+- A senha lembrada de um servidor fica cifrada pelo Windows (DPAPI), nunca em texto puro.
+- O app tem política de conteúdo restrita (só o que é do próprio app, e só os dois
+  servidores de mensagens do convite) e só pede ao Windows a permissão de tela cheia.
 
 ## Compilar de novo
 
@@ -102,6 +118,7 @@ ficam em um repositório próprio; o texto delas também está em `loja/site`.
 | Janela do app e criação da sala | `src-tauri/src/main.rs` |
 | Servidor da sala (salas, administrador, pedidos, perfis, chat, apresentação entre os PCs) | `src-tauri/src/server.rs` |
 | Esconder o aviso de compartilhamento do Windows | `src-tauri/src/notice.rs` |
+| Cifrar a senha lembrada com o Windows (DPAPI) | `src-tauri/src/secret.rs` |
 | Convite pela internet (cifragem e servidor de mensagens) | `ui/relay.js` |
 | Perfil, amigos e servidores guardados no computador | `ui/store.js` |
 | Sons, e cancelador de eco do som compartilhado | `ui/audio.js`, `ui/aec.js`, `ui/aec-worker.js` |

@@ -32,9 +32,11 @@ conta, anúncios nem ferramentas de análise, e o desenvolvedor não tem servido
 - **Descoberta de endereço:** servidores STUN do Google (`stun.l.google.com`) e da
   Cloudflare (`stun.cloudflare.com`) recebem seu endereço IP para informar como os outros
   podem alcançar você.
-- **Conexão por endereço IP** (mesma rede ou VPN): não usa os servidores de mensagens. A
-  senha e o chat **não são cifrados pelo app** nesse modo; use apenas em uma rede de
-  confiança ou em uma VPN.
+- **Conexão por endereço IP** (mesma rede ou VPN): vem **desligada**; quem cria a sala
+  precisa marcar a opção na tela inicial. Desligada, o servidor da sala só atende o próprio
+  computador e ninguém na rede consegue conectar. Ligada, não usa os servidores de
+  mensagens, e a senha e o chat **não são cifrados pelo app** nesse modo; use apenas em uma
+  rede de confiança ou em uma VPN.
 
 Esses serviços de terceiros têm as próprias políticas de privacidade.
 
@@ -47,8 +49,10 @@ Tudo isto fica só na pasta de dados do app, no seu computador, sem nuvem e sem 
   mostrar na tela inicial;
 - os servidores de salas fixas que você criou ou abriu: nome, código e lista de salas;
 - a **senha** de um servidor de salas fixas, **somente** se você marcar "Lembrar a senha
-  neste computador". Ela fica sem criptografia nessa pasta; não marque em computador
-  compartilhado;
+  neste computador". Ela fica **cifrada pelo próprio Windows** (DPAPI): só o seu usuário do
+  Windows, neste computador, consegue abri-la; copiar a pasta do app para outro lugar não
+  revela a senha. Mesmo assim, não marque em um computador que outras pessoas usam com a
+  sua conta do Windows;
 - a última escolha de convite ou endereço, os aparelhos de áudio, o volume dos sons, a
   qualidade da tela e as outras opções, e o aceite das regras.
 

@@ -146,6 +146,8 @@ button.link { padding: 0; color: var(--accent); text-decoration: underline; text
 .pane { display: grid; gap: 14px; }
 .pane > .muted { margin-top: -8px; max-width: 52ch; }
 .terms { margin-top: 20px; padding-top: 18px; border-top: 1px solid var(--line); font-size: 13px; color: var(--dim); }
+.option { margin-top: 12px; font-size: 13px; color: var(--dim); }
+.lan-on { display: grid; gap: 8px; }
 #lobby-error { min-height: 1.4em; margin-top: 8px; color: #ff8f8f; font-size: 13px; }
 
 .hubs { display: grid; gap: 8px; }

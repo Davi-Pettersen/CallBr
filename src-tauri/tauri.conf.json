@@ -19,7 +19,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost ws: wss:"
+      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost ws: wss://broker.hivemq.com:8884 wss://broker.emqx.io:8084; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
     }
   },
   "bundle": {

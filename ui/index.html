@@ -114,6 +114,10 @@
           <span>Li e aceito as <button type="button" class="link" data-page="regras">regras</button>
             e a <button type="button" class="link" data-page="privacidade">política de privacidade</button></span>
         </label>
+        <label class="check option">
+          <input type="checkbox" id="allow-lan">
+          <span>Nas salas que eu criar, aceitar também quem digitar o meu IP (rede local ou VPN). Desligado é mais seguro: só entra quem tem o convite.</span>
+        </label>
         <p id="lobby-error" role="alert"></p>
       </section>
     </div>
@@ -288,8 +292,11 @@
       </div>
       <section id="lan" class="lan">
         <h3>Na mesma rede ou por VPN</h3>
-        <p class="muted small">Quem estiver na sua rede pode digitar um destes endereços no lugar do convite.</p>
-        <ul id="addresses" class="addresses"></ul>
+        <div id="lan-on" class="lan-on">
+          <p class="muted small">Quem estiver na sua rede pode digitar um destes endereços no lugar do convite. Por esse caminho a senha e o chat não são cifrados.</p>
+          <ul id="addresses" class="addresses"></ul>
+        </div>
+        <p id="lan-off" class="muted small">Desligado: só entra quem tem o convite. Para aceitar também quem digitar o seu IP, marque a opção na tela inicial e crie a sala de novo.</p>
       </section>
     </div>
   </dialog>

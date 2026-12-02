@@ -128,7 +128,7 @@ function renderHubs() {
       h('span', { class: 'hub-mark' }, icon('server')),
       h('div', { class: 'hub-info' }, h('strong', { text: hub.name }), h('small', { text: sub })),
       h('div', { class: 'hub-actions' },
-        hub.password ? null : password,
+        hub.sealed ? null : password,
         h('button', { type: 'button', class: 'btn small primary', text: hub.mine ? 'Abrir' : 'Entrar',
           onclick: () => openHub(hub, password.value) }),
         h('button', { type: 'button', class: 'icon-btn danger', 'aria-label': `Remover ${hub.name}`, title: 'Remover da lista',
@@ -177,25 +177,33 @@ $('hub-cancel').addEventListener('click', () => {
   $('hub-add').hidden = false;
 });
 
-$('hub-form').addEventListener('submit', (event) => {
+$('hub-form').addEventListener('submit', async (event) => {
   event.preventDefault();
   const name = $('hub-name-input').value.trim();
   const password = $('hub-password-input').value;
   if (!name || !password) return lobbyError('Dê um nome e uma senha ao servidor.');
-  const hub = {
-    code: newInviteCode(), name, mine: true, rooms: ['Geral'], used: Date.now(),
-    ...($('hub-remember').checked ? { password } : {}),
-  };
+  const hub = { code: newInviteCode(), name, mine: true, rooms: ['Geral'], used: Date.now() };
+  let remembered = true;
+  if ($('hub-remember').checked) {
+    try {
+      hub.sealed = await sealSecret(password);
+    } catch (error) {
+      console.warn(error);
+      remembered = false;
+    }
+  }
   upsertHub(hub);
   $('hub-form').reset();
   $('hub-form').hidden = true;
   $('hub-add').hidden = false;
   renderHubs();
   openHub(hub, password);
+  if (!remembered) toast('Não consegui guardar a senha com segurança; você vai digitá-la nas próximas vezes.', 'warn');
 });
 
-function openHub(hub, typed) {
-  const password = typed || hub.password || '';
+async function openHub(hub, typed) {
+  let password = typed || '';
+  if (!password && hub.sealed) password = await unsealSecret(hub.sealed).catch(() => '');
   if (!password) return lobbyError(`Digite a senha de ${hub.name}.`);
   if (hub.mine) begin({ mode: 'host', fixed: true, name: hub.name, code: hub.code, password, hub });
   else begin({ mode: 'join', code: hub.code, password });
@@ -254,6 +262,7 @@ async function enter(options) {
     audio: null,
     invite: null,
     code: null,
+    lan: false,
     hubRecord: options.hub ?? null,
     timer: null,
     micTimer: null,
@@ -267,8 +276,10 @@ async function enter(options) {
     if (!tauri) throw new Error('Criar sala só funciona no aplicativo.');
     const name = options.name || `Sala de ${profile.name}`;
     const rooms = options.fixed ? (options.hub?.rooms?.length ? options.hub.rooms : ['Geral']) : [name];
+    current.lan = loadSettings().lan;
     showAddresses(await tauri.core.invoke('start_server', {
       port: PORT, password: options.password, adminToken: current.adminToken, name, fixed: current.fixed, rooms,
+      lan: current.lan,
     }));
     url = `ws://127.0.0.1:${PORT}`;
     current.code = options.fixed ? options.hub.code : newInviteCode();
@@ -297,7 +308,7 @@ function connect(current, socket, password, byInvite) {
     const timeout = setTimeout(
       () => fail(byInvite
         ? 'Ninguém respondeu a esse convite. Confira o código e se a sala está aberta.'
-        : 'Ninguém respondeu nesse endereço.'),
+        : 'Ninguém respondeu nesse endereço. Quem criou a sala precisa ter ligado a opção de aceitar quem digita o IP.'),
       byInvite ? 15_000 : 8000,
     );
     function fail(text) {
@@ -312,7 +323,14 @@ function connect(current, socket, password, byInvite) {
     }));
     ws.onmessage = (event) => {
       if (session !== current) return;
-      const message = JSON.parse(event.data);
+      // Quem manda é outro PC: texto que não seja um objeto com tipo é ignorado.
+      let message;
+      try {
+        message = JSON.parse(event.data);
+      } catch {
+        return;
+      }
+      if (!message || typeof message !== 'object' || typeof message.type !== 'string') return;
       if (message.type === 'error' && !joined) {
         fail(message.message);
       } else if (message.type === 'welcome') {
@@ -328,7 +346,7 @@ function connect(current, socket, password, byInvite) {
       if (!joined) {
         fail(byInvite
           ? 'Não consegui conectar pelo convite. Confira sua internet e se a sala está aberta.'
-          : 'Não consegui conectar. Confira o endereço e se a sala está aberta.');
+          : 'Não consegui conectar. Confira o endereço, se a sala está aberta e se quem a criou ligou a opção de aceitar quem digita o IP.');
       } else if (session === current) leave('A conexão com a sala caiu.');
     };
   });
@@ -529,7 +547,7 @@ $('room-form').addEventListener('submit', (event) => {
 function addPerson({ id, name, profile: personProfile = null, muted = false, sharing = false }) {
   const current = session;
   const person = {
-    id, name, profile: personProfile, muted, sharing,
+    id, name: String(name).slice(0, 24), profile: personProfile, muted, sharing,
     volume: 1,
     pc: null,
     micSender: null,
@@ -838,7 +856,7 @@ function updateSpeaking() {
       for (const sample of samples) loudest = Math.max(loudest, Math.abs(sample - 128));
     }
     const speaking = loudest > 5;
-    for (const node of document.querySelectorAll(`[data-pid="${person.id}"]`)) node.classList.toggle('speaking', speaking);
+    for (const node of document.querySelectorAll(`[data-pid="${CSS.escape(String(person.id))}"]`)) node.classList.toggle('speaking', speaking);
   }
 }
 
@@ -1066,7 +1084,8 @@ function addMessage({ from, name, profile: senderProfile, text, at }, { silent =
   const time = new Date(at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
   appendToChat(h('li', { class: `msg${mine ? ' mine' : ''}${continued ? ' cont' : ''}`, dataset: { from, at } },
     avatar(senderProfile, name, 32),
-    h('div', {}, h('div', { class: 'head' }, h('strong', { text: name }), h('time', { text: time })), h('div', { class: 'text', text }))));
+    h('div', {}, h('div', { class: 'head' }, h('strong', { text: String(name).slice(0, 24) }), h('time', { text: time })),
+      h('div', { class: 'text', text: String(text).slice(0, 2000) }))));
   if (!silent && !mine) playSound('message');
 }
 
@@ -1090,6 +1109,14 @@ function showAddresses(addresses) {
       h('strong', { text: ip }), h('small', { text: name })))));
 }
 
+// Com a opção desligada (o normal), só quem tem o convite entra: o servidor nem aceita
+// conexões da rede.
+function renderLan(current) {
+  $('lan').hidden = !current.hosting;
+  $('lan-on').hidden = !current.lan;
+  $('lan-off').hidden = current.lan;
+}
+
 function openInvite(current) {
   current.inviteOnline = false;
   current.invite?.close();
@@ -1110,7 +1137,7 @@ $('invite-more').addEventListener('click', () => {
   const current = session;
   $('invite-big').textContent = current.code;
   $('invite-new').hidden = !current.hosting;
-  $('lan').hidden = !current.hosting;
+  renderLan(current);
   $('invite-explain').textContent = current.hosting
     ? 'Mande este código e a senha para quem vai entrar. Ninguém precisa instalar nada além do app.'
     : 'Este é o código que você usou para entrar.';
@@ -1226,6 +1253,7 @@ for (const [id, key, read] of [
 ]) {
   $(id).addEventListener('change', () => saveSettings({ [key]: read($(id)) }));
 }
+$('allow-lan').addEventListener('change', () => saveSettings({ lan: $('allow-lan').checked }));
 $('test-sound').addEventListener('click', () => playSound('join'));
 $('forget-friends').addEventListener('click', () => {
   forgetFriends();
@@ -1239,6 +1267,9 @@ profile = loadProfile();
 renderProfileCard();
 renderFriends();
 renderHubs();
+$('allow-lan').checked = loadSettings().lan;
+// Senhas guardadas por uma versão anterior em texto puro passam a ficar cifradas pelo Windows.
+protectSavedPasswords().then((changed) => changed && renderHubs());
 setTab(localStorage.getItem('tab') || 'join');
 $('accept').checked = localStorage.getItem('accepted') === TERMS;
 $('join-code').value = localStorage.getItem('address') || '';

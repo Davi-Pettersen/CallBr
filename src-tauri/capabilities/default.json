@@ -1,6 +1,6 @@
 {
   "identifier": "default",
-  "description": "Permissões da janela principal",
+  "description": "Permissões da janela principal: só o que o app usa (tela cheia). Os comandos próprios do app não precisam de permissão extra.",
   "windows": ["main"],
-  "permissions": ["core:default", "core:window:allow-set-fullscreen"]
+  "permissions": ["core:window:allow-set-fullscreen"]
 }
