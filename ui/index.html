@@ -86,6 +86,15 @@
           <label>Senha
             <input id="host-password" type="password" autocomplete="off">
           </label>
+          <div class="image-field">
+            <span id="host-image-preview" class="hub-mark"></span>
+            <div>
+              <button type="button" id="host-image-pick" class="btn small">Imagem da sala</button>
+              <button type="button" id="host-image-clear" class="btn small ghost" hidden>Tirar</button>
+              <small class="muted">opcional · só JPEG ou PNG</small>
+            </div>
+            <input type="file" id="host-image-file" accept="image/png,image/jpeg,.png,.jpg,.jpeg" hidden>
+          </div>
           <button type="submit" class="btn primary" id="host-submit">Criar sala</button>
         </form>
 
@@ -101,6 +110,15 @@
             <label>Senha
               <input id="hub-password-input" type="password" autocomplete="off">
             </label>
+            <div class="image-field">
+              <span id="hub-image-preview" class="hub-mark"></span>
+              <div>
+                <button type="button" id="hub-image-pick" class="btn small">Imagem do servidor</button>
+                <button type="button" id="hub-image-clear" class="btn small ghost" hidden>Tirar</button>
+                <small class="muted">opcional · só JPEG ou PNG</small>
+              </div>
+              <input type="file" id="hub-image-file" accept="image/png,image/jpeg,.png,.jpg,.jpeg" hidden>
+            </div>
             <label class="check"><input type="checkbox" id="hub-remember"><span>Lembrar a senha neste computador</span></label>
             <div class="row">
               <button type="submit" class="btn primary">Criar e abrir</button>
@@ -128,8 +146,11 @@
     <aside id="sidebar" class="sidebar">
       <header class="side-head">
         <div class="hub-title">
-          <strong id="hub-name">Sala</strong>
-          <small id="hub-sub"></small>
+          <span id="hub-mark" class="hub-mark" hidden></span>
+          <div class="hub-text">
+            <strong id="hub-name">Sala</strong>
+            <small id="hub-sub"></small>
+          </div>
         </div>
         <button type="button" id="invite-chip" class="chip" title="Copiar o convite">
           <svg class="icon"><use href="#i-link"/></svg><span id="invite-text">Criando convite…</span>
@@ -219,6 +240,14 @@
           <fieldset>
             <legend>Ícone</legend>
             <div id="emoji-grid" class="emoji-grid"></div>
+          </fieldset>
+          <fieldset>
+            <legend>Imagem <span class="optional">opcional · só JPEG ou PNG</span></legend>
+            <div class="row">
+              <button type="button" id="profile-image-pick" class="btn small">Escolher imagem</button>
+              <button type="button" id="profile-image-clear" class="btn small ghost" hidden>Tirar imagem</button>
+            </div>
+            <input type="file" id="profile-image-file" accept="image/png,image/jpeg,.png,.jpg,.jpeg" hidden>
           </fieldset>
         </div>
       </div>

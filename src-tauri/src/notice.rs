@@ -15,12 +15,15 @@ use windows_sys::Win32::{
     },
     UI::WindowsAndMessaging::{
         EnumWindows, GetClassNameW, GetWindowLongW, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId,
-        IsWindowVisible, ShowWindow, GWL_EXSTYLE, SW_HIDE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+        IsWindowVisible, ShowWindow, GWL_EXSTYLE, SW_HIDE, WS_EX_TOPMOST,
     },
 };
 
 /// Palavras que aparecem no texto da barra, nos idiomas mais comuns.
 const WORDS: [&str; 8] = ["compartilh", "sharing", "compartiendo", "partage", "teilt", "condivid", "tela", "screen"];
+/// Altura e largura máximas (em pixels do Windows) de uma janela que pode ser a barra.
+const MAX_HEIGHT: i32 = 150;
+const MAX_WIDTH: i32 = 900;
 
 struct Search {
     family: HashSet<u32>,
@@ -78,15 +81,16 @@ unsafe extern "system" fn visit(hwnd: HWND, lparam: LPARAM) -> i32 {
     if text_of(|buffer, size| GetClassNameW(hwnd, buffer, size)) != "Chrome_WidgetWin_1" {
         return 1;
     }
-    // A barra é uma janelinha flutuante, sempre por cima, que não vai para a barra de tarefas.
+    // A barra é uma janelinha flutuante, sempre por cima. (Medido no Windows de verdade: o
+    // estilo dela é só "topmost", sem "janela de ferramenta".)
     let extended = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
-    if extended & WS_EX_TOPMOST == 0 || extended & WS_EX_TOOLWINDOW == 0 {
+    if extended & WS_EX_TOPMOST == 0 {
         return 1;
     }
     let mut rect: RECT = std::mem::zeroed();
     GetWindowRect(hwnd, &mut rect);
     let (width, height) = (rect.right - rect.left, rect.bottom - rect.top);
-    if !(200..=900).contains(&width) || height > 150 {
+    if !(200..=MAX_WIDTH).contains(&width) || height > MAX_HEIGHT {
         return 1;
     }
     let title = text_of(|buffer, size| GetWindowTextW(hwnd, buffer, size)).to_lowercase();
@@ -113,7 +117,7 @@ mod tests {
         System::LibraryLoader::GetModuleHandleW,
         UI::WindowsAndMessaging::{
             CreateWindowExW, DefWindowProcW, DestroyWindow, RegisterClassW, SW_SHOWNOACTIVATE, WNDCLASSW,
-            WS_EX_NOACTIVATE, WS_POPUP,
+            WS_POPUP,
         },
     };
 
@@ -157,7 +161,8 @@ mod tests {
     #[test]
     fn esconde_so_a_barra_de_compartilhamento() {
         unsafe {
-            let float = WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+            // Mesmo estilo da barra de verdade (medido: 0x200008 = topmost + sem bitmap de redirecionamento).
+            let float = WS_EX_TOPMOST | 0x0020_0000;
             let bar = window(float, "CallBr está compartilhando sua tela.", 420);
             let tooltip = window(float, "Mutar microfone", 420);
             let ordinary = window(0, "CallBr está compartilhando sua tela.", 420);

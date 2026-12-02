@@ -12,21 +12,26 @@
    *Package/Properties/PublisherDisplayName* para `identidade.json`.
 4. **Pacote:** compile com `compilar.cmd` e depois rode, na pasta do projeto:
    `powershell -ExecutionPolicy RemoteSigned -File loja\empacotar.ps1`
-5. **Envio:** suba o `loja\saida\CallBr_1.1.0.0.msix` e preencha os campos abaixo.
+5. **Envio:** suba o `loja\saida\CallBr_1.2.0.0.msix` e preencha os campos abaixo.
    A Microsoft assina o pacote.
 6. Envie para análise. A Microsoft pode aprovar, pedir mudanças ou recusar.
 
-**Atualização para a 1.1 (app já publicado):** no Partner Center, abra o CallBr, clique em
-*Update* no envio atual, suba o `CallBr_1.1.0.0.msix` em *Packages* (pode remover o
-1.0.0.0), atualize a descrição com o texto abaixo, e envie. O texto novo explica as
-mudanças desta versão: salas fixas, perfil guardado no computador, sons, corte de eco e
-microfone que reconecta. Em *Notes for certification* use o texto abaixo. Os links de
+**Atualização para a 1.2 (app já publicado):** no Partner Center, abra o CallBr, clique em
+*Iniciar atualização*, suba o `CallBr_1.2.0.0.msix` em *Pacotes* (remova o anterior),
+atualize a descrição e as novidades com o texto abaixo, e envie. O texto novo explica as
+mudanças desta versão: salas fixas, perfil guardado no computador (com imagem opcional),
+chat guardado nas salas fixas, sons, corte de eco e microfone que reconecta. Em *Notes for certification* use o texto abaixo. Os links de
 privacidade e regras continuam os mesmos (as páginas foram atualizadas no GitHub).
 
 Em cada atualização, aumente `versao` em `identidade.json` (por exemplo `1.1.1.0`).
 Os nomes dos menus do Partner Center podem mudar.
 
-### O que mudou na 1.1 (texto para "O que há de novo")
+### O que mudou na 1.2 (texto para "O que há de novo")
+
+- Imagem opcional no perfil e no servidor ou sala (só JPEG ou PNG).
+- O chat das salas fixas fica guardado no computador de quem criou o servidor e volta quando
+  ele é aberto de novo.
+- O aviso do Windows "está compartilhando a tela" volta a ser escondido de verdade.
 
 - Salas fixas: servidor com convite que não muda e várias salas, aprovadas pelo
   administrador.
@@ -74,7 +79,8 @@ roteador.
 - Compartilhamento de tela em até 1080p a 60 fps, com opção de enviar o som do PC sem
   vazar a voz dos amigos de volta (sem eco)
 - Chat de texto
-- Perfil com nome, cor e ícone, guardado só no seu computador
+- Perfil com nome, cor, ícone ou imagem (JPEG ou PNG), guardado só no seu computador
+- Chat das salas fixas guardado no computador de quem criou o servidor
 - Salas fixas: um servidor com convite que não muda e várias salas, aprovadas pelo
   administrador
 - Sons ao entrar na sala e ao receber mensagens

@@ -66,7 +66,75 @@ function saveProfile(profile) {
 
 // O que os outros recebem: sem o nome, que vai à parte.
 function publicProfile(profile) {
-  return { id: profile.id, color: profile.color, emoji: profile.emoji };
+  return { id: profile.id, color: profile.color, emoji: profile.emoji, image: safeImage(profile.image) };
+}
+
+// ---------- Imagens (só JPEG e PNG) ----------
+
+// Toda imagem do app é um "data:" pequeno, JPEG ou PNG. O que chega de outros PCs só
+// vale se tiver exatamente esse formato (o servidor confere de novo).
+const IMAGE_SIZE = 128;
+const IMAGE_MAX_CHARS = 30_000;
+const IMAGE_FILE_MAX = 8 * 1024 * 1024;
+const IMAGE_RE = /^data:image\/(?:jpeg;base64,\/9j\/|png;base64,iVBORw0KGgo)[A-Za-z0-9+/]*={0,2}$/;
+
+function safeImage(value) {
+  return typeof value === 'string' && value.length <= IMAGE_MAX_CHARS + 40 && IMAGE_RE.test(value) ? value : '';
+}
+
+// Lê um arquivo escolhido pela pessoa e devolve uma imagem pequena e quadrada. Não confia
+// no nome nem no tipo declarado: confere os primeiros bytes do arquivo e refaz a imagem
+// (isso também descarta metadados, como localização).
+async function pickImage(file) {
+  if (!file) throw new Error('Nenhuma imagem escolhida.');
+  if (!/\.(png|jpe?g)$/i.test(file.name)) throw new Error('Só aceito imagens JPEG ou PNG.');
+  if (file.size > IMAGE_FILE_MAX) throw new Error('A imagem é grande demais (máximo 8 MB).');
+  const head = new Uint8Array(await file.slice(0, 8).arrayBuffer());
+  const png = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a].every((byte, at) => head[at] === byte);
+  const jpeg = head[0] === 0xff && head[1] === 0xd8 && head[2] === 0xff;
+  if (!png && !jpeg) throw new Error('Esse arquivo não é uma imagem JPEG ou PNG de verdade.');
+  let bitmap;
+  try {
+    bitmap = await createImageBitmap(file);
+  } catch {
+    throw new Error('Não consegui abrir essa imagem. Ela pode estar corrompida.');
+  }
+  try {
+    if (bitmap.width * bitmap.height > 60_000_000) throw new Error('A imagem tem pixels demais.');
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = IMAGE_SIZE;
+    const paint = canvas.getContext('2d');
+    paint.fillStyle = '#14171c';
+    paint.fillRect(0, 0, IMAGE_SIZE, IMAGE_SIZE);
+    const side = Math.min(bitmap.width, bitmap.height);
+    paint.drawImage(bitmap, (bitmap.width - side) / 2, (bitmap.height - side) / 2, side, side, 0, 0, IMAGE_SIZE, IMAGE_SIZE);
+    const tries = png ? ['image/png'] : [];
+    for (const quality of [0.88, 0.75, 0.6, 0.45]) tries.push(['image/jpeg', quality]);
+    for (const attempt of tries) {
+      const [type, quality] = Array.isArray(attempt) ? attempt : [attempt];
+      const url = canvas.toDataURL(type, quality);
+      if (url.length <= IMAGE_MAX_CHARS && safeImage(url)) return url;
+    }
+    throw new Error('Não consegui deixar a imagem pequena o bastante.');
+  } finally {
+    bitmap.close();
+  }
+}
+
+// Foto de um servidor ou sala: um quadradinho com a imagem, se houver.
+function imageMark(image, fallback) {
+  const node = document.createElement('span');
+  node.className = 'hub-mark';
+  const safe = safeImage(image);
+  if (safe) {
+    const picture = document.createElement('img');
+    picture.alt = '';
+    picture.src = safe;
+    node.append(picture);
+  } else if (fallback) {
+    node.append(fallback);
+  }
+  return node;
 }
 
 // ---------- Avatares ----------
@@ -94,15 +162,35 @@ function avatar(profile, name, size = 36) {
   node.style.setProperty('--hue', hueOf(profile, name));
   // O perfil dos outros vem pela rede: só entra o que cabe num ícone.
   const emoji = typeof profile?.emoji === 'string' ? [...profile.emoji].slice(0, 4).join('') : '';
-  node.textContent = emoji || initials(name);
+  // A lista de salas não leva as imagens; quem já foi visto tem a dele guardada.
+  const image = safeImage(profile?.image) || knownImage(profile?.id);
+  if (image) {
+    const picture = document.createElement('img');
+    picture.alt = '';
+    picture.src = image;
+    // Imagem de outro PC com tamanho estranho é descartada: volta para as letras.
+    picture.addEventListener('load', () => {
+      if (picture.naturalWidth > 512 || picture.naturalHeight > 512) picture.remove();
+    });
+    node.append(picture);
+  } else {
+    node.textContent = emoji || initials(name);
+  }
   node.setAttribute('aria-hidden', 'true');
   return node;
 }
 
 // ---------- Amigos já encontrados (cache local) ----------
 
+let friendsCache = null;
+
 function loadFriends() {
-  return readStore('friends', {});
+  friendsCache ??= readStore('friends', {});
+  return friendsCache;
+}
+
+function knownImage(id) {
+  return typeof id === 'string' ? safeImage(loadFriends()[id]?.image) : '';
 }
 
 function rememberFriend(id, name, profile) {
@@ -113,12 +201,14 @@ function rememberFriend(id, name, profile) {
     name: String(name).slice(0, 24),
     color: Number.isInteger(profile.color) ? profile.color : null,
     emoji: typeof profile.emoji === 'string' ? [...profile.emoji].slice(0, 4).join('') : '',
+    image: safeImage(profile.image) || safeImage(friends[profile.id]?.image),
     seen: Date.now(),
   };
   const keep = Object.entries(friends)
     .sort((a, b) => b[1].seen - a[1].seen)
     .slice(0, MAX_KNOWN_FRIENDS);
-  writeStore('friends', Object.fromEntries(keep));
+  friendsCache = Object.fromEntries(keep);
+  writeStore('friends', friendsCache);
 }
 
 function recentFriends(limit = 6) {
@@ -129,6 +219,7 @@ function recentFriends(limit = 6) {
 }
 
 function forgetFriends() {
+  friendsCache = {};
   writeStore('friends', {});
 }
 

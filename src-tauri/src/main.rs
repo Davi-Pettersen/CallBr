@@ -6,9 +6,11 @@ mod secret;
 mod server;
 
 use serde::Serialize;
+use std::path::PathBuf;
+
 use tauri::{
     async_runtime::{self, JoinHandle},
-    State,
+    AppHandle, Manager, State,
 };
 use tokio::{net::TcpListener, sync::Mutex};
 
@@ -28,6 +30,7 @@ struct Address {
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 async fn start_server(
+    app: AppHandle,
     host: State<'_, Host>,
     port: u16,
     password: String,
@@ -36,10 +39,16 @@ async fn start_server(
     fixed: bool,
     rooms: Vec<String>,
     lan: bool,
+    history_key: Option<String>,
+    image: Option<String>,
 ) -> Result<Vec<Address>, String> {
     if password.is_empty() || admin_token.len() < 16 {
         return Err("Senha ou código de administrador ausente.".into());
     }
+    let history_file = match history_key {
+        Some(key) if fixed => Some(history_path(&app, &key)?),
+        _ => None,
+    };
     let mut task = host.0.lock().await;
     stop(&mut task).await;
 
@@ -47,10 +56,31 @@ async fn start_server(
     let listener = TcpListener::bind((bind, port))
         .await
         .map_err(|error| format!("Não consegui abrir a porta {port}: {error}"))?;
-    let config = server::Config { admin_token, name, fixed, rooms };
+    let config = server::Config { admin_token, name, fixed, rooms, history_file, image: image.unwrap_or_default() };
     *task = Some(async_runtime::spawn(server::run(listener, password, config)));
 
     Ok(if lan { addresses() } else { Vec::new() })
+}
+
+/// Arquivo do chat de um servidor de salas fixas, na pasta de dados do app. A chave é um
+/// identificador sorteado pelo app; qualquer outra coisa é recusada (nada de caminhos).
+fn history_path(app: &AppHandle, key: &str) -> Result<PathBuf, String> {
+    if key.len() != 36 || !key.chars().all(|c| c.is_ascii_hexdigit() || c == '-') {
+        return Err("Identificador de histórico inválido.".into());
+    }
+    let folder = app.path().app_data_dir().map_err(|error| error.to_string())?.join("chat");
+    std::fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
+    Ok(folder.join(format!("{key}.json")))
+}
+
+/// Apaga o chat guardado de um servidor (quando ele é removido da lista).
+#[tauri::command]
+fn forget_history(app: AppHandle, key: String) -> Result<(), String> {
+    let file = history_path(&app, &key)?;
+    match std::fs::remove_file(file) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.to_string()),
+        _ => Ok(()),
+    }
 }
 
 /// Cifra um texto com o Windows (só este usuário, neste PC, consegue abrir).
@@ -126,7 +156,8 @@ fn main() {
             open_page,
             hide_share_notice,
             protect_secret,
-            unprotect_secret
+            unprotect_secret,
+            forget_history
         ])
         .run(tauri::generate_context!())
         .expect("erro ao iniciar o aplicativo");

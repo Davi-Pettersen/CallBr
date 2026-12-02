@@ -10,7 +10,8 @@ conta, anúncios nem ferramentas de análise, e o desenvolvedor não tem servido
 
 | Dado | Para quê |
 |---|---|
-| Perfil: nome, cor e ícone que você escolhe | identificar você na sala; é enviado aos participantes |
+| Perfil: nome, cor, ícone e, se você quiser, uma imagem (JPEG ou PNG) | identificar você na sala; é enviado aos participantes |
+| Imagem do servidor ou da sala, se quem criou escolher uma | mostrar aos participantes |
 | Senha da sala e código do convite | controlar quem entra |
 | Mensagens do chat | mostrar aos participantes |
 | Áudio do microfone | a call de voz |
@@ -19,8 +20,12 @@ conta, anúncios nem ferramentas de análise, e o desenvolvedor não tem servido
 
 ## Por onde os dados passam
 
-- **Sala:** funciona no computador de quem a criou. O chat fica na memória (até 100
-  mensagens) e é apagado quando a sala fecha.
+- **Sala:** funciona no computador de quem a criou. Numa sala rápida, o chat fica só na
+  memória (até 300 mensagens) e é apagado quando a sala fecha. Num servidor de **salas
+  fixas**, as últimas 300 mensagens de cada sala ficam gravadas, em texto, na pasta de dados
+  do app **no computador de quem criou o servidor**, para voltarem quando ele for aberto de
+  novo; os participantes que entram recebem esse histórico. Remover o servidor da lista
+  apaga o histórico.
 - **Voz e tela:** vão direto de um participante para o outro, criptografadas. Por causa
   dessa ligação direta, os participantes podem ver o endereço IP uns dos outros. O corte
   do eco (tirar da tela compartilhada as vozes da call) acontece só no seu computador.
@@ -44,10 +49,12 @@ Esses serviços de terceiros têm as próprias políticas de privacidade.
 
 Tudo isto fica só na pasta de dados do app, no seu computador, sem nuvem e sem conta:
 
-- seu perfil (nome, cor e ícone);
-- os amigos que você já encontrou nas salas (nome, cor e ícone que eles escolheram), para
-  mostrar na tela inicial;
+- seu perfil (nome, cor, ícone e a imagem, se escolher uma; a imagem é reduzida a um
+  quadrado pequeno, sem metadados, antes de ser guardada);
+- os amigos que você já encontrou nas salas (nome, cor, ícone e imagem que eles escolheram),
+  para mostrar na tela inicial e nas listas;
 - os servidores de salas fixas que você criou ou abriu: nome, código e lista de salas;
+- o chat dos servidores de salas fixas que **você criou** (últimas 300 mensagens por sala);
 - a **senha** de um servidor de salas fixas, **somente** se você marcar "Lembrar a senha
   neste computador". Ela fica **cifrada pelo próprio Windows** (DPAPI): só o seu usuário do
   Windows, neste computador, consegue abri-la; copiar a pasta do app para outro lugar não

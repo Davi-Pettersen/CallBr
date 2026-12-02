@@ -4,6 +4,7 @@
 use std::{
     collections::{HashMap, VecDeque},
     net::IpAddr,
+    path::PathBuf,
     sync::{Arc, Mutex as StdMutex, MutexGuard},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -31,7 +32,9 @@ const MAX_PEERS: usize = 8; // por sala
 const MAX_CONNECTIONS: usize = 32;
 const MAX_ROOMS: usize = 20;
 const MAX_REQUESTS: usize = 10;
-const HISTORY: usize = 100;
+const HISTORY: usize = 300;
+const MAX_HISTORY_FILE: u64 = 8 * 1024 * 1024;
+const MAX_IMAGE: usize = 30_000; // caracteres de uma imagem de perfil ou de servidor
 const MAX_NAME: usize = 24;
 const MAX_ROOM_NAME: usize = 32;
 const MAX_TEXT: usize = 2000;
@@ -65,6 +68,11 @@ pub struct Config {
     /// outros pedem a criação.
     pub fixed: bool,
     pub rooms: Vec<String>,
+    /// Onde guardar o chat das salas (só servidores de salas fixas), para voltar quando o
+    /// servidor for aberto de novo. Fica no computador de quem criou o servidor.
+    pub history_file: Option<PathBuf>,
+    /// Imagem do servidor ou da sala (opcional), mostrada a quem entra.
+    pub image: String,
 }
 
 /// Mensagens que o aplicativo envia ao servidor.
@@ -116,6 +124,7 @@ struct Request {
 
 struct Hub {
     name: String,
+    image: String,
     fixed: bool,
     next_peer: u64,
     next_room: u64,
@@ -123,6 +132,42 @@ struct Hub {
     peers: HashMap<u64, Peer>,
     rooms: Vec<Room>,
     requests: Vec<Request>,
+    history_file: Option<PathBuf>,
+    /// Número do último pedido de gravação e do último que chegou ao disco.
+    save_seq: u64,
+    saved: Arc<StdMutex<u64>>,
+}
+
+/// Lê o chat guardado: só entra o que tem o formato de uma mensagem, já limpo.
+fn read_history(file: &PathBuf) -> HashMap<String, VecDeque<Value>> {
+    let mut rooms = HashMap::new();
+    let Ok(meta) = std::fs::metadata(file) else { return rooms };
+    if meta.len() > MAX_HISTORY_FILE {
+        return rooms;
+    }
+    let Ok(text) = std::fs::read_to_string(file) else { return rooms };
+    let Ok(Value::Object(saved)) = serde_json::from_str::<Value>(&text).map(|v| v["rooms"].clone()) else {
+        return rooms;
+    };
+    for (name, list) in saved {
+        let mut entries = VecDeque::new();
+        let items: Vec<&Value> = list.as_array().map(|array| array.iter().collect()).unwrap_or_default();
+        for item in items.iter().skip(items.len().saturating_sub(HISTORY)) {
+            let (Some(text), Some(at)) = (item["text"].as_str(), item["at"].as_u64()) else { continue };
+            let text = clean_text(text);
+            if text.is_empty() {
+                continue;
+            }
+            let author = clean(item["name"].as_str().unwrap_or(""), MAX_NAME);
+            // O número de quem escreveu mudou desde então; o perfil identifica a pessoa.
+            entries.push_back(json!({
+                "type": "chat", "from": 0, "name": if author.is_empty() { "Sem nome" } else { author.as_str() },
+                "profile": clean_profile(&item["profile"]), "text": text, "at": at
+            }));
+        }
+        rooms.insert(name, entries);
+    }
+    rooms
 }
 
 /// Caracteres invisíveis ou que viram o sentido do texto (usados para se passar por outra pessoa).
@@ -133,6 +178,31 @@ fn hidden(c: char) -> bool {
 
 fn clean(text: &str, max: usize) -> String {
     text.chars().filter(|c| !hidden(*c)).collect::<String>().trim().chars().take(max).collect()
+}
+
+/// Imagem de perfil ou de servidor: só JPEG ou PNG em "data:" pequeno, conferidos pelo
+/// começo do conteúdo (a assinatura do formato), nunca só pelo que a mensagem declara.
+fn clean_image(value: &str) -> String {
+    let (data, signature) = if let Some(data) = value.strip_prefix("data:image/jpeg;base64,") {
+        (data, "/9j/") // FF D8 FF
+    } else if let Some(data) = value.strip_prefix("data:image/png;base64,") {
+        (data, "iVBORw0KGgo") // 89 50 4E 47 0D 0A 1A 0A
+    } else {
+        return String::new();
+    };
+    let valid = data.len() <= MAX_IMAGE
+        && data.starts_with(signature)
+        && data.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/' | b'='));
+    if valid { value.to_string() } else { String::new() }
+}
+
+/// O mesmo perfil sem a imagem, para listas e histórico (a imagem só vai uma vez, ao entrar).
+fn light(profile: &Value) -> Value {
+    let mut profile = profile.clone();
+    if let Some(map) = profile.as_object_mut() {
+        map.remove("image");
+    }
+    profile
 }
 
 /// O perfil vem de outro PC: só passa o que o app usa, nos formatos esperados.
@@ -150,7 +220,8 @@ fn clean_profile(profile: &Value) -> Value {
         .collect();
     let color = map.get("color").and_then(Value::as_u64).filter(|color| *color < 32);
     let emoji = clean(map.get("emoji").and_then(Value::as_str).unwrap_or(""), 8);
-    json!({ "id": id, "color": color, "emoji": emoji })
+    let image = clean_image(map.get("image").and_then(Value::as_str).unwrap_or(""));
+    json!({ "id": id, "color": color, "emoji": emoji, "image": image })
 }
 
 /// Compara sem parar no primeiro byte diferente, para o tempo não revelar nada.
@@ -224,6 +295,7 @@ impl Hub {
     fn new(config: &Config) -> Hub {
         let mut hub = Hub {
             name: clean(&config.name, MAX_ROOM_NAME),
+            image: clean_image(&config.image),
             fixed: config.fixed,
             next_peer: 0,
             next_room: 0,
@@ -231,6 +303,9 @@ impl Hub {
             peers: HashMap::new(),
             rooms: Vec::new(),
             requests: Vec::new(),
+            history_file: if config.fixed { config.history_file.clone() } else { None },
+            save_seq: 0,
+            saved: Arc::new(StdMutex::new(0)),
         };
         for name in config.rooms.iter().take(MAX_ROOMS) {
             hub.add_room(name);
@@ -239,7 +314,39 @@ impl Hub {
             let name = if hub.name.is_empty() { "Sala".to_string() } else { hub.name.clone() };
             hub.add_room(&name);
         }
+        if let Some(file) = &hub.history_file {
+            let mut saved = read_history(file);
+            for room in &mut hub.rooms {
+                if let Some(history) = saved.remove(&room.name) {
+                    room.history = history;
+                }
+            }
+        }
         hub
+    }
+
+    /// Grava o chat das salas no disco, sem travar o servidor. Pedidos antigos que
+    /// chegarem atrasados não sobrescrevem os mais novos.
+    fn save(&mut self) {
+        let Some(file) = self.history_file.clone() else { return };
+        let rooms: serde_json::Map<String, Value> = self
+            .rooms
+            .iter()
+            .map(|room| (room.name.clone(), Value::Array(room.history.iter().cloned().collect())))
+            .collect();
+        let text = json!({ "rooms": rooms }).to_string();
+        self.save_seq += 1;
+        let (seq, saved) = (self.save_seq, self.saved.clone());
+        tokio::task::spawn_blocking(move || {
+            let mut last = locked(&saved);
+            if seq <= *last {
+                return;
+            }
+            let temp = file.with_extension("tmp");
+            if std::fs::write(&temp, text).is_ok() && std::fs::rename(&temp, &file).is_ok() {
+                *last = seq;
+            }
+        });
     }
 
     fn add_room(&mut self, name: &str) -> Option<u64> {
@@ -282,6 +389,14 @@ impl Hub {
         })
     }
 
+    /// Para a lista de salas: sem a imagem, que seria repetida a cada atualização.
+    fn member_light(id: u64, peer: &Peer) -> Value {
+        json!({
+            "id": id, "name": peer.name, "profile": light(&peer.profile),
+            "muted": peer.muted, "sharing": peer.sharing
+        })
+    }
+
     fn others(&self, room: u64, except: u64) -> Vec<Value> {
         self.peers
             .iter()
@@ -299,7 +414,7 @@ impl Hub {
                     .peers
                     .iter()
                     .filter(|(_, peer)| peer.room == Some(room.id))
-                    .map(|(id, peer)| Self::member(*id, peer))
+                    .map(|(id, peer)| Self::member_light(*id, peer))
                     .collect();
                 json!({ "id": room.id, "name": room.name, "members": members })
             })
@@ -348,7 +463,7 @@ impl Hub {
                 id,
                 &json!({
                     "type": "welcome", "id": id, "v": 2, "admin": admin,
-                    "hub": { "name": self.name, "fixed": self.fixed },
+                    "hub": { "name": self.name, "fixed": self.fixed, "image": self.image },
                     "rooms": self.rooms_json(),
                     "requests": if admin { self.requests_json() } else { Value::Array(vec![]) }
                 }),
@@ -436,7 +551,7 @@ impl Hub {
                     return;
                 }
                 let entry = json!({
-                    "type": "chat", "from": from, "name": peer.name, "profile": peer.profile,
+                    "type": "chat", "from": from, "name": peer.name, "profile": light(&peer.profile),
                     "text": text, "at": now_ms()
                 });
                 if let Some(room_state) = self.rooms.iter_mut().find(|r| r.id == room) {
@@ -446,6 +561,7 @@ impl Hub {
                     }
                 }
                 self.send_room(room, None, &entry);
+                self.save();
             }
             Incoming::Signal { to, data } => {
                 let same_room = match (self.peers.get(&from), self.peers.get(&to)) {
@@ -497,6 +613,7 @@ impl Hub {
                 }
                 let Some(at) = self.rooms.iter().position(|r| r.id == room) else { return };
                 self.rooms.remove(at);
+                self.save();
                 for peer in self.peers.values_mut() {
                     if peer.room == Some(room) {
                         peer.room = None;
@@ -706,6 +823,8 @@ mod tests {
             name: "Resenha".into(),
             fixed,
             rooms: rooms.iter().map(|room| room.to_string()).collect(),
+            history_file: None,
+            image: String::new(),
         };
         tokio::spawn(run(listener, "segredo".into(), config));
         url
@@ -967,6 +1086,56 @@ mod tests {
         expect(&mut other, "welcome").await;
     }
 
+    #[tokio::test]
+    async fn chat_guardado_volta_quando_o_servidor_reabre() {
+        let file = std::env::temp_dir().join(format!("callbr-teste-{}.json", now_ms()));
+        let open = |file: PathBuf| async move {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = format!("ws://{}", listener.local_addr().unwrap());
+            let config = Config {
+                admin_token: "t".repeat(16),
+                name: "Hub".into(),
+                fixed: true,
+                rooms: vec!["Geral".into()],
+                history_file: Some(file),
+                image: String::new(),
+            };
+            (tokio::spawn(run(listener, "segredo".into(), config)), url)
+        };
+        let enter_first_room = |url: String| async move {
+            let mut ana = join(&url, "Ana").await;
+            let room = expect(&mut ana, "welcome").await["rooms"][0]["id"].clone();
+            send(&mut ana, json!({ "type": "enter", "room": room })).await;
+            let entered = expect(&mut ana, "entered").await;
+            (ana, entered)
+        };
+
+        let (task, url) = open(file.clone()).await;
+        let (mut ana, entered) = enter_first_room(url).await;
+        assert_eq!(entered["history"].as_array().unwrap().len(), 0);
+        send(&mut ana, json!({ "type": "chat", "text": "guardada" })).await;
+        expect(&mut ana, "chat").await;
+        time::sleep(Duration::from_millis(600)).await;
+        task.abort();
+        let _ = task.await;
+
+        let (task, url) = open(file.clone()).await;
+        let (_ana, entered) = enter_first_room(url).await;
+        assert_eq!(entered["history"][0]["text"], "guardada");
+        assert_eq!(entered["history"][0]["name"], "Ana");
+        assert_eq!(entered["history"][0]["from"], 0);
+        task.abort();
+        let _ = task.await;
+
+        // Um arquivo estragado não derruba o servidor: o chat só começa vazio.
+        std::fs::write(&file, "{ isto nao e json").unwrap();
+        let (task, url) = open(file.clone()).await;
+        let (_ana, entered) = enter_first_room(url).await;
+        assert_eq!(entered["history"].as_array().unwrap().len(), 0);
+        task.abort();
+        let _ = std::fs::remove_file(&file);
+    }
+
     #[test]
     fn texto_sem_caracteres_enganosos() {
         assert_eq!(clean("  An\u{202E}a\u{200B}  ", 24), "Ana");
@@ -978,13 +1147,35 @@ mod tests {
     #[test]
     fn perfil_so_deixa_passar_o_esperado() {
         let good = clean_profile(&json!({ "id": "a1b2-C3", "color": 3, "emoji": "🎧", "admin": true, "extra": "x" }));
-        assert_eq!(good, json!({ "id": "a1b2-C3", "color": 3, "emoji": "🎧" }));
+        assert_eq!(good, json!({ "id": "a1b2-C3", "color": 3, "emoji": "🎧", "image": "" }));
         let bad = clean_profile(&json!({ "id": "__proto__\"]", "color": "vermelho", "emoji": "<img src=x onerror=1>" }));
         assert_eq!(bad["id"], "proto");
         assert_eq!(bad["color"], Value::Null);
         assert!(bad["emoji"].as_str().unwrap().chars().count() <= 8);
         assert_eq!(clean_profile(&json!("texto")), Value::Null);
         assert_eq!(clean_profile(&json!({ "color": 99 }))["color"], Value::Null);
+    }
+
+    #[test]
+    fn so_passa_imagem_jpeg_ou_png_de_verdade() {
+        let jpeg = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQ==";
+        let png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==";
+        assert_eq!(clean_image(jpeg), jpeg);
+        assert_eq!(clean_image(png), png);
+        // Outros formatos, tipos que mentem e conteúdo que não é imagem
+        assert_eq!(clean_image("data:image/gif;base64,R0lGODlhAQABAAAAACw="), "");
+        assert_eq!(clean_image("data:image/svg+xml;base64,PHN2ZyBvbmxvYWQ9YWxlcnQoMSk+"), "");
+        assert_eq!(clean_image("data:image/png;base64,/9j/4AAQSkZJRg=="), "", "diz PNG mas é JPEG");
+        assert_eq!(clean_image("data:image/jpeg;base64,TVqQAAMAAAAEAAAA"), "", "executável com cara de JPEG");
+        assert_eq!(clean_image("data:text/html;base64,PHNjcmlwdD4="), "");
+        assert_eq!(clean_image("https://exemplo.com/foto.png"), "");
+        assert_eq!(clean_image("data:image/png;base64,iVBORw0KGgo\"onload=\"x"), "", "aspas não passam");
+        let huge = format!("data:image/jpeg;base64,/9j/{}", "A".repeat(MAX_IMAGE));
+        assert_eq!(clean_image(&huge), "", "grande demais");
+        // No perfil a imagem passa; nas listas e no chat ela é tirada.
+        let profile = clean_profile(&json!({ "id": "x", "image": png }));
+        assert_eq!(profile["image"], png);
+        assert!(light(&profile).get("image").is_none());
     }
 
     #[test]

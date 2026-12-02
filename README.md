@@ -5,9 +5,11 @@ Sem conta na nuvem e sem instalar nada. App de Windows em Rust (Tauri).
 
 ## Como usar
 
-Na primeira vez o app pede um **perfil**: nome, cor e ícone. Ele fica guardado só no seu
-computador (nada de conta nem nuvem). Quem estiver na sala com você recebe esse perfil, e
-o app lembra dos amigos que você já encontrou.
+Na primeira vez o app pede um **perfil**: nome, cor e ícone, ou uma **imagem** sua (só
+JPEG ou PNG; o app confere o conteúdo do arquivo, reduz para um quadrado pequeno e descarta
+metadados). Ele fica guardado só no seu computador (nada de conta nem nuvem). Quem estiver
+na sala com você recebe esse perfil, e o app lembra dos amigos que você já encontrou. Ao
+criar uma sala ou servidor também dá para escolher uma imagem para ele.
 
 1. Uma pessoa abre o `CallBr.exe`, escolhe **Criar sala**, dá um nome (opcional) e define
    uma senha.
@@ -33,6 +35,11 @@ O servidor guarda as salas e, se você quiser, a senha (**Lembrar a senha neste
 computador**), para reabrir com um clique. A senha fica cifrada pelo próprio Windows: só o
 seu usuário, neste PC, consegue abri-la. O servidor só fica no ar enquanto o app do
 administrador estiver aberto.
+
+Nas salas fixas, o **chat é guardado** (últimas 300 mensagens por sala) em um arquivo na
+pasta de dados do app, no PC de quem criou o servidor, e volta quando o servidor é aberto
+de novo. Sem nuvem e sem servidor extra. Quem entra recebe esse histórico; a sala rápida
+continua sem guardar nada. Remover o servidor da lista apaga o histórico.
 
 ### Sons
 

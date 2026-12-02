@@ -125,7 +125,7 @@ function renderHubs() {
       ? `Seu servidor · ${hub.rooms?.length ?? 1} ${hub.rooms?.length === 1 ? 'sala' : 'salas'}`
       : 'Servidor de um amigo';
     return h('li', {},
-      h('span', { class: 'hub-mark' }, icon('server')),
+      imageMark(hub.image, icon('server')),
       h('div', { class: 'hub-info' }, h('strong', { text: hub.name }), h('small', { text: sub })),
       h('div', { class: 'hub-actions' },
         hub.sealed ? null : password,
@@ -134,6 +134,8 @@ function renderHubs() {
         h('button', { type: 'button', class: 'icon-btn danger', 'aria-label': `Remover ${hub.name}`, title: 'Remover da lista',
           onclick: () => {
             removeHub(hub.code);
+            // O chat guardado deste servidor também é apagado.
+            if (hub.storeId) tauri?.core.invoke('forget_history', { key: hub.storeId }).catch(console.warn);
             renderHubs();
           } }, icon('trash'))));
   }));
@@ -159,11 +161,46 @@ $('join-form').addEventListener('submit', (event) => {
   begin({ mode: 'join', code, password: $('join-password').value });
 });
 
+// Escolher uma imagem (só JPEG ou PNG): confere o arquivo, reduz e guarda como texto.
+function wireImagePicker({ pick, clear, file, preview, get, set }) {
+  const draw = () => {
+    preview?.replaceChildren(...imageMark(get()).childNodes);
+    clear.hidden = !get();
+  };
+  pick.addEventListener('click', () => file.click());
+  file.addEventListener('change', async () => {
+    const chosen = file.files[0];
+    file.value = '';
+    if (!chosen) return;
+    try {
+      set(await pickImage(chosen));
+      draw();
+    } catch (error) {
+      toast(error.message, 'error');
+    }
+  });
+  clear.addEventListener('click', () => {
+    set('');
+    draw();
+  });
+  return draw;
+}
+
+const picked = { host: '', hub: '' };
+const drawHostImage = wireImagePicker({
+  pick: $('host-image-pick'), clear: $('host-image-clear'), file: $('host-image-file'), preview: $('host-image-preview'),
+  get: () => picked.host, set: (value) => (picked.host = value),
+});
+const drawHubImage = wireImagePicker({
+  pick: $('hub-image-pick'), clear: $('hub-image-clear'), file: $('hub-image-file'), preview: $('hub-image-preview'),
+  get: () => picked.hub, set: (value) => (picked.hub = value),
+});
+
 $('host-form').addEventListener('submit', (event) => {
   event.preventDefault();
   const password = $('host-password').value;
   if (!password) return lobbyError('Escolha uma senha para a sala.');
-  begin({ mode: 'host', fixed: false, name: $('host-name').value.trim(), password });
+  begin({ mode: 'host', fixed: false, name: $('host-name').value.trim(), password, image: picked.host });
 });
 
 $('hub-add').addEventListener('click', () => {
@@ -182,7 +219,10 @@ $('hub-form').addEventListener('submit', async (event) => {
   const name = $('hub-name-input').value.trim();
   const password = $('hub-password-input').value;
   if (!name || !password) return lobbyError('Dê um nome e uma senha ao servidor.');
-  const hub = { code: newInviteCode(), name, mine: true, rooms: ['Geral'], used: Date.now() };
+  const hub = {
+    code: newInviteCode(), name, mine: true, rooms: ['Geral'], used: Date.now(), storeId: crypto.randomUUID(),
+    ...(picked.hub ? { image: picked.hub } : {}),
+  };
   let remembered = true;
   if ($('hub-remember').checked) {
     try {
@@ -194,6 +234,8 @@ $('hub-form').addEventListener('submit', async (event) => {
   }
   upsertHub(hub);
   $('hub-form').reset();
+  picked.hub = '';
+  drawHubImage();
   $('hub-form').hidden = true;
   $('hub-add').hidden = false;
   renderHubs();
@@ -205,6 +247,11 @@ async function openHub(hub, typed) {
   let password = typed || '';
   if (!password && hub.sealed) password = await unsealSecret(hub.sealed).catch(() => '');
   if (!password) return lobbyError(`Digite a senha de ${hub.name}.`);
+  if (hub.mine && !hub.storeId) {
+    // Servidores criados antes do chat guardado ganham o identificador do arquivo do chat.
+    hub.storeId = crypto.randomUUID();
+    upsertHub({ code: hub.code, storeId: hub.storeId });
+  }
   if (hub.mine) begin({ mode: 'host', fixed: true, name: hub.name, code: hub.code, password, hub });
   else begin({ mode: 'join', code: hub.code, password });
 }
@@ -262,6 +309,7 @@ async function enter(options) {
     audio: null,
     invite: null,
     code: null,
+    hubImage: safeImage(options.fixed ? options.hub?.image : options.image),
     lan: false,
     hubRecord: options.hub ?? null,
     timer: null,
@@ -279,7 +327,8 @@ async function enter(options) {
     current.lan = loadSettings().lan;
     showAddresses(await tauri.core.invoke('start_server', {
       port: PORT, password: options.password, adminToken: current.adminToken, name, fixed: current.fixed, rooms,
-      lan: current.lan,
+      lan: current.lan, historyKey: options.fixed ? options.hub?.storeId ?? null : null,
+      image: current.hubImage || null,
     }));
     url = `ws://127.0.0.1:${PORT}`;
     current.code = options.fixed ? options.hub.code : newInviteCode();
@@ -296,7 +345,7 @@ async function enter(options) {
   if (!current.hosting) localStorage.setItem('address', options.code.trim());
   else if (session === current) openInvite(current);
   if (session === current && current.fixed && !current.hosting && current.code) {
-    upsertHub({ code: current.code, name: current.hubName, mine: false, used: Date.now() });
+    upsertHub({ code: current.code, name: current.hubName, mine: false, used: Date.now(), image: current.hubImage });
   }
   if (session === current && current.hubRecord) upsertHub({ code: current.hubRecord.code, used: Date.now() });
 }
@@ -372,6 +421,8 @@ function leave(reason = '') {
 
   $('messages').replaceChildren();
   $('addresses').replaceChildren();
+  picked.host = '';
+  drawHostImage();
   $('room').hidden = true;
   $('lobby').hidden = false;
   renderFriends();
@@ -388,6 +439,7 @@ function onWelcome(message) {
     current.admin = Boolean(message.admin);
     current.fixed = Boolean(message.hub?.fixed);
     current.hubName = message.hub?.name || 'Sala';
+    if (!current.hosting) current.hubImage = safeImage(message.hub?.image);
     current.rooms = message.rooms;
     current.requests = message.requests ?? [];
   } else {
@@ -626,6 +678,12 @@ function renderAll() {
 function renderHeader() {
   const current = session;
   $('hub-name').textContent = current.hubName;
+  const mark = $('hub-mark');
+  if (mark.dataset.src !== current.hubImage) {
+    mark.dataset.src = current.hubImage;
+    mark.replaceChildren(...imageMark(current.hubImage).childNodes);
+    mark.hidden = !current.hubImage;
+  }
   $('hub-sub').textContent = current.fixed
     ? (current.admin ? 'Servidor de salas fixas · você administra' : 'Servidor de salas fixas')
     : 'Sala rápida';
@@ -1079,10 +1137,12 @@ function addMessage({ from, name, profile: senderProfile, text, at }, { silent =
   const current = session;
   const list = $('messages');
   const last = list.lastElementChild;
-  const continued = last?.dataset.from === String(from) && at - Number(last.dataset.at) < 120_000;
-  const mine = from === current.id;
+  // Mensagens guardadas de antes vêm sem número de conexão; quem escreveu é o perfil.
+  const author = senderProfile?.id ? String(senderProfile.id) : String(from);
+  const continued = last?.dataset.from === author && at - Number(last.dataset.at) < 120_000;
+  const mine = from === current.id || (Boolean(senderProfile?.id) && senderProfile.id === current.profile.id);
   const time = new Date(at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
-  appendToChat(h('li', { class: `msg${mine ? ' mine' : ''}${continued ? ' cont' : ''}`, dataset: { from, at } },
+  appendToChat(h('li', { class: `msg${mine ? ' mine' : ''}${continued ? ' cont' : ''}`, dataset: { from: author, at } },
     avatar(senderProfile, name, 32),
     h('div', {}, h('div', { class: 'head' }, h('strong', { text: String(name).slice(0, 24) }), h('time', { text: time })),
       h('div', { class: 'text', text: String(text).slice(0, 2000) }))));
@@ -1166,7 +1226,17 @@ $('invite-new').addEventListener('click', () => {
 
 let draft = null;
 
+wireImagePicker({
+  pick: $('profile-image-pick'), clear: $('profile-image-clear'), file: $('profile-image-file'), preview: null,
+  get: () => draft?.image ?? '',
+  set: (value) => {
+    draft.image = value;
+    drawProfilePreview();
+  },
+});
+
 function drawProfilePreview() {
+  $('profile-image-clear').hidden = !draft.image;
   $('profile-preview').replaceChildren(avatar(draft, draft.name || '?', 112));
   for (const button of document.querySelectorAll('#swatches button')) {
     button.setAttribute('aria-pressed', String(Number(button.dataset.color) === draft.color));
